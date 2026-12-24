@@ -1,0 +1,345 @@
+function prop(l, k) {
+  return l.property('ADBE Transform Group').property('ADBE ' + k);
+}
+function editable(p, animated) {
+  check(p && !p.expression, 'Missing property or existing expression');
+  check(!p.isSeparationLeader || !p.dimensionsSeparated, 'Position dimensions are separated');
+  check(animated || !p.numKeys, 'Animated property. Select a static transform');
+  return p;
+}
+function vector(x, y, scale, angle) {
+  var a = (angle * Math.PI) / 180,
+    u = (x * scale[0]) / 100,
+    v = (y * scale[1]) / 100;
+  return [u * Math.cos(a) - v * Math.sin(a), u * Math.sin(a) + v * Math.cos(a)];
+}
+function point(name) {
+  for (var i = 0; i < 9; i++) if (tables.anchors[i] === name) return [(i % 3) / 2, Math.floor(i / 3) / 2];
+  return name === 'Horizontal centre' ? [0.5, null] : [null, 0.5];
+}
+function offset(v, d) {
+  return [v[0] + d[0], v[1] + d[1]];
+}
+function noise(seed, i) {
+  var v = Math.sin((seed + 11) * 41.31 + (i + 1) * 17.17) * 43758.5453;
+  return v - Math.floor(v);
+}
+function bounds(l, c) {
+  check(
+    !l.parent &&
+      !(l.canSetCollapseTransformation && l.collapseTransformation) &&
+      !l.property('ADBE Mask Parade').numProperties,
+    'Use unparented layers without masks or collapsed transforms'
+  );
+  var a = editable(prop(l, 'Anchor Point')).value,
+    pos = editable(prop(l, 'Position')).value,
+    scale = editable(prop(l, 'Scale')).value,
+    angle = editable(prop(l, 'Rotate Z')).value,
+    r = l.sourceRectAtTime(c.time, true),
+    min = [Infinity, Infinity],
+    max = [-Infinity, -Infinity],
+    i,
+    j;
+  for (i = 0; i < 4; i++) {
+    var q = offset(
+      pos,
+      vector(r.left + (i % 2) * r.width - a[0], r.top + Math.floor(i / 2) * r.height - a[1], scale, angle)
+    );
+    for (j = 0; j < 2; j++) {
+      min[j] = Math.min(min[j], q[j]);
+      max[j] = Math.max(max[j], q[j]);
+    }
+  }
+  return { layer: l, min: min, max: max, center: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2] };
+}
+function motion(r, c, layers) {
+  var n = r.c.name,
+    p = r.p,
+    i,
+    j,
+    k,
+    l,
+    a,
+    d,
+    pos,
+    sc,
+    rot,
+    f,
+    dt,
+    changes = [],
+    boxes = [],
+    indices = [],
+    copy,
+    fields = ['Position', 'Scale', 'Rotate Z', 'Opacity', 'Anchor Point'],
+    count = layers.length;
+  if (n === 'Curve editor' || n === 'Keyframe utilities' || n === 'Loop') return keysWork(r, c, layers);
+  if (r.c.category === 'Speaker') return speakerWork(r, c, layers);
+  function change(property, value, key) {
+    changes.push({ p: property, v: value, k: key });
+  }
+  function set(layer, key, value) {
+    change(editable(prop(layer, key)), value);
+  }
+  function transforms(layer) {
+    var result = [];
+    for (var h = 0; h < fields.length; h++) result.push(editable(prop(layer, fields[h])).value);
+    return result;
+  }
+  if (n === 'Distribute' || (n === 'Reverse order' && p.order !== 'Reverse timing'))
+    check(count >= (n === 'Distribute' ? 3 : 2), 'Select more layers');
+  if (n === 'Align' || n === 'Distribute' || n === 'Fit and fill' || n === 'Anchor point')
+    check(c.pixelAspect === 1, 'Use square pixels');
+  if (n === 'Precompose') check(/\S/.test(p.name) && !/[\\/:\r\n]/.test(p.name), 'Invalid composition name');
+  if (n === 'Match transform') {
+    if (p.mode === 'Copy') {
+      check(count === 1, 'Select one source');
+      copy = transforms(layers[0]);
+    }
+    if (p.mode === 'Paste') check(clipboard, 'Copy a transform in this project first');
+    if (p.mode.indexOf('Match') === 0) check(count >= 2, 'Select a source and target layers');
+  }
+  if (n === 'Layer stagger' && p.order !== 'Selection')
+    layers.sort(function (x, y) {
+      return p.order === 'Reverse' ? y.index - x.index : x.index - y.index;
+    });
+  var start = layers[0].inPoint,
+    step = p.unit === 'Frames' ? p.frames * c.frameDuration : p.duration;
+  for (i = 0; i < count; i++) {
+    l = layers[i];
+    if (l.source && l.source.pixelAspect !== 1)
+      check(!/^(Anchor point|Fit and fill|Align|Distribute)$/.test(n), 'Use square pixel sources');
+    if (n === 'Anchor point') {
+      check(
+        !(l.canSetCollapseTransformation && l.collapseTransformation) &&
+          l.autoOrient === AutoOrientType.NO_AUTO_ORIENT,
+        'Disable auto-orient or collapsed transforms first'
+      );
+      a = editable(prop(l, 'Anchor Point'));
+      pos = editable(prop(l, 'Position'), true);
+      sc = editable(prop(l, 'Scale')).value;
+      rot = editable(prop(l, 'Rotate Z')).value;
+      var rect = l.sourceRectAtTime(c.time, false);
+      f = point(p.anchor);
+      var target = [rect.left + rect.width * f[0], rect.top + rect.height * f[1]];
+      d = vector(target[0] - a.value[0], target[1] - a.value[1], sc, rot);
+      change(a, target);
+      check(pos.numKeys <= 128, 'Too many position keys');
+      if (!pos.numKeys) change(pos, offset(pos.value, d));
+      for (j = 1; j <= pos.numKeys; j++) change(pos, offset(pos.keyValue(j), d), j);
+    } else if (n === 'Align' || n === 'Distribute') boxes.push(bounds(l, c));
+    else if (n === 'Fit and fill') {
+      if (p.fit === 'Reset scale') {
+        set(l, 'Scale', [100, 100]);
+        continue;
+      }
+      var b = bounds(l, c),
+        w = b.max[0] - b.min[0],
+        h = b.max[1] - b.min[1];
+      check(
+        w > 0 && h > 0 && prop(l, 'Rotate Z').value % 90 === 0,
+        'Use nonzero layers rotated in 90° steps'
+      );
+      var ratio =
+        p.fit === 'Fit width'
+          ? c.width / w
+          : p.fit === 'Fit height'
+            ? c.height / h
+            : (p.fit === 'Cover' || p.fit === 'Fill' ? Math.max : Math.min)(c.width / w, c.height / h);
+      sc = prop(l, 'Scale').value;
+      pos = prop(l, 'Position').value;
+      set(l, 'Scale', [sc[0] * ratio, sc[1] * ratio]);
+      set(l, 'Position', [
+        c.width / 2 + (pos[0] - b.center[0]) * ratio,
+        c.height / 2 + (pos[1] - b.center[1]) * ratio
+      ]);
+    } else if (n === 'Rotation') set(l, 'Rotate Z', p.angle);
+    else if (n === 'Randomise')
+      set(l, 'Rotate Z', prop(l, 'Rotate Z').value + (noise(p.seed, i) - 0.5) * p.amount);
+    else if (n === 'Flip') {
+      sc = prop(l, 'Scale').value;
+      k = p.axis === 'Horizontal' ? 0 : 1;
+      sc[k] *= -1;
+      set(l, 'Scale', sc);
+    } else if (n === 'Match transform') {
+      if (p.mode === 'Position %') {
+        check(!l.parent, 'Use unparented layers');
+        set(l, 'Position', [(c.width * p.x) / 100, (c.height * p.y) / 100]);
+      }
+      if (p.mode === 'Paste') for (j = 0; j < fields.length; j++) set(l, fields[j], clipboard[j]);
+      if (p.mode.indexOf('Match') === 0 && i) {
+        check(l.parent === layers[0].parent, 'Match layers with the same parent');
+        k = fields[p.mode === 'Match position' ? 0 : p.mode === 'Match scale' ? 1 : 2];
+        set(l, k, prop(layers[0], k).value);
+      }
+      if (p.mode === 'Reset selected') {
+        var selected = l.selectedProperties,
+          defaults = [[c.width / 2, c.height / 2], [100, 100], 0, 100, [l.width / 2, l.height / 2]];
+        check(!l.parent, 'Reset unparented transforms only');
+        for (j = 0; j < selected.length; j++)
+          for (k = 0; k < fields.length; k++)
+            if (
+              selected[j].matchName === 'ADBE ' + fields[k] &&
+              selected[j].parentProperty.matchName === 'ADBE Transform Group'
+            )
+              set(l, fields[k], defaults[k]);
+      }
+    } else if (n === 'Layer stagger') {
+      dt = (p.order === 'Random' ? Math.round(noise(p.seed, i) * count) : i) * step;
+      if (p.unit === 'Overlap') {
+        if (i) start += Math.max(c.frameDuration, layers[i - 1].outPoint - layers[i - 1].inPoint - step);
+        dt = 0;
+      }
+      var t = start + dt;
+      check(
+        t >= 0 && t + l.outPoint - l.inPoint <= c.duration + 0.00001,
+        'Stagger exceeds composition duration'
+      );
+      changes.push({ layer: l, start: l.startTime + t - l.inPoint });
+    } else if (n === 'Trim') {
+      var from = p.edge === 'Range' ? p.start : p.edge === 'In to playhead' ? c.time : l.inPoint,
+        to = p.edge === 'Range' ? from + p.duration : p.edge === 'Out to playhead' ? c.time : l.outPoint;
+      check(
+        from >= l.inPoint && to <= l.outPoint && to - from >= c.frameDuration - 0.000001,
+        'Trim inside existing layer, at least one frame'
+      );
+      changes.push({ layer: l, from: from, to: to });
+    } else if (n === 'Freeze frame') {
+      var at = l.inPoint + p.frame * c.frameDuration;
+      check(
+        l.canSetTimeRemapEnabled && !l.timeRemapEnabled && at < l.outPoint && l.stretch > 0,
+        'Use an in-range frame on forward video without time remap'
+      );
+      changes.push({ layer: l, freeze: ((at - l.startTime) * 100) / l.stretch });
+    } else if (n === 'Reverse order' && p.order === 'Reverse timing') {
+      check(
+        l.canSetTimeRemapEnabled &&
+          !l.timeRemapEnabled &&
+          l.stretch > 0 &&
+          l.outPoint - l.inPoint > c.frameDuration,
+        'Use forward video without time remap'
+      );
+      changes.push({
+        layer: l,
+        freeze: ((l.outPoint - c.frameDuration - l.startTime) * 100) / l.stretch,
+        reverse: ((l.inPoint - l.startTime) * 100) / l.stretch
+      });
+    } else if (n === 'Precompose' || n === 'Reverse order') {
+      check(!l.parent && !l.hasTrackMatte && !l.isTrackMatte, 'Unlink parents and mattes first');
+      indices.push(l.index);
+    } else if (n === 'Null controller' && p.parent === 'Yes') {
+      check(!l.parent, 'Existing parent detected');
+      transforms(l);
+    } else check(n === 'Null controller' || n === 'Motion blur', 'Unsupported motion command');
+  }
+  if (n === 'Match transform' && p.mode === 'Reset selected')
+    check(changes.length, 'Select static transform properties');
+  if (boxes.length) {
+    var axis = p.axis === 'Vertical' ? 1 : 0,
+      lo = [0, 0],
+      hi = [c.width, c.height];
+    if (p.bounds === 'Selection') {
+      check(count > 1, 'Select at least two layers');
+      lo = [Infinity, Infinity];
+      hi = [-Infinity, -Infinity];
+      for (i = 0; i < count; i++)
+        for (j = 0; j < 2; j++) {
+          lo[j] = Math.min(lo[j], boxes[i].min[j]);
+          hi[j] = Math.max(hi[j], boxes[i].max[j]);
+        }
+    }
+    boxes.sort(function (x, y) {
+      return x.center[axis] - y.center[axis];
+    });
+    for (i = 0; i < count; i++) {
+      var box = boxes[i];
+      d = [0, 0];
+      f = point(p.anchor);
+      if (p.anchor === 'Top' || p.anchor === 'Bottom') f[0] = null;
+      if (p.anchor === 'Left' || p.anchor === 'Right') f[1] = null;
+      if (n === 'Distribute')
+        d[axis] =
+          boxes[0].center[axis] +
+          ((boxes[count - 1].center[axis] - boxes[0].center[axis]) * i) / (count - 1) -
+          box.center[axis];
+      else
+        for (j = 0; j < 2; j++)
+          if (f[j] !== null) d[j] = lo[j] - box.min[j] + f[j] * (hi[j] - lo[j] - box.max[j] + box.min[j]);
+      set(box.layer, 'Position', offset(prop(box.layer, 'Position').value, d));
+    }
+  }
+  check(changes.length <= 512, 'Reduce selected layers or keys');
+  return function () {
+    var m, ctl;
+    if (copy) clipboard = copy;
+    if (n === 'Motion blur') {
+      if (p.amount) c.motionBlur = true;
+      for (i = 0; i < count; i++) layers[i].motionBlur = p.amount > 0;
+    }
+    if (n === 'Null controller') {
+      ctl = c.layers.addNull();
+      ctl.name = 'MotionKit · Controller';
+      prop(ctl, 'Position').setValue([(c.width * p.x) / 100, (c.height * p.y) / 100]);
+      if (p.parent === 'Yes') for (i = 0; i < count; i++) layers[i].parent = ctl;
+    }
+    if (n === 'Precompose')
+      check(
+        c.layers.precompose(
+          indices.sort(function (x, y) {
+            return x - y;
+          }),
+          p.name,
+          true
+        ),
+        'Precompose failed'
+      );
+    if (n === 'Reverse order' && p.order !== 'Reverse timing') {
+      layers.sort(function (x, y) {
+        return x.index - y.index;
+      });
+      for (i = 1; i < count; i++) check(layers[i].index === layers[0].index + i, 'Select contiguous layers');
+      if (p.order === 'Descending') for (i = 1; i < count; i++) layers[i].moveBefore(layers[i - 1]);
+    }
+    for (i = 0; i < changes.length; i++) {
+      m = changes[i];
+      l = m.layer;
+      if (m.k) m.p.setValueAtKey(m.k, m.v);
+      else if (m.p) m.p.setValue(m.v);
+      else if (m.start !== undefined) l.startTime = m.start;
+      else if (m.freeze !== undefined) {
+        l.timeRemapEnabled = true;
+        var remap = l.property('ADBE Time Remapping');
+        check(remap.numKeys === 2, 'Unexpected time remap keys');
+        remap.setValueAtTime(l.inPoint, m.freeze);
+        if (m.reverse !== undefined) remap.setValueAtTime(l.outPoint - c.frameDuration, m.reverse);
+        for (j = remap.numKeys; j >= 1; j--) {
+          var tm = remap.keyTime(j);
+          if (
+            Math.abs(tm - l.inPoint) > 0.000001 &&
+            (m.reverse === undefined || Math.abs(tm - l.outPoint + c.frameDuration) > 0.000001)
+          )
+            remap.removeKey(j);
+        }
+      } else {
+        l.inPoint = m.from;
+        l.outPoint = m.to;
+      }
+    }
+    for (i = 0; i < changes.length; i++) {
+      m = changes[i];
+      if (m.p) {
+        var observed = components(m.k ? m.p.keyValue(m.k) : m.p.value),
+          expected = components(m.v);
+        for (j = 0; j < expected.length; j++)
+          check(Math.abs(observed[j] - expected[j]) < 0.001, 'Transform readback differs. Inspect the layer');
+      } else if (m.start !== undefined)
+        check(Math.abs(m.layer.startTime - m.start) < 0.00001, 'Stagger readback differs');
+      else if (m.freeze !== undefined) check(m.layer.timeRemapEnabled, 'Time remap was not enabled');
+      else
+        check(
+          Math.abs(m.layer.inPoint - m.from) < 0.00001 && Math.abs(m.layer.outPoint - m.to) < 0.00001,
+          'Trim readback differs'
+        );
+    }
+    return n + ' · ' + count + ' layers';
+  };
+}

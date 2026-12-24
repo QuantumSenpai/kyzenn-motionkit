@@ -1,0 +1,181 @@
+function components(value) {
+  return typeof value === 'number' ? [value] : value;
+}
+function handles(x, y, delta, seconds) {
+  var influence = Math.max(0.001, x);
+  return new KeyframeEase((delta * y) / (seconds * influence), 100 * influence);
+}
+function temporal(curve, delta, seconds, incoming) {
+  var result = [];
+  for (var i = 0; i < delta.length; i++)
+    result.push(
+      incoming
+        ? handles(1 - curve[2], 1 - curve[3], delta[i], seconds)
+        : handles(curve[0], curve[1], delta[i], seconds)
+    );
+  return result;
+}
+function readCurve(p, k) {
+  if (k[1] !== k[0] + 1 || p.isSpatial || typeof p.keyValue(k[0]) !== 'number') return null;
+  var a = k[0],
+    b = k[1],
+    delta = p.keyValue(b) - p.keyValue(a),
+    dt = p.keyTime(b) - p.keyTime(a),
+    kind = KeyframeInterpolationType;
+  if (p.keyOutInterpolationType(a) === kind.LINEAR && p.keyInInterpolationType(b) === kind.LINEAR)
+    return tables.curves.Linear;
+  if (
+    !delta ||
+    !dt ||
+    p.keyOutInterpolationType(a) !== kind.BEZIER ||
+    p.keyInInterpolationType(b) !== kind.BEZIER
+  )
+    return null;
+  var o = p.keyOutTemporalEase(a)[0],
+    i = p.keyInTemporalEase(b)[0],
+    x = o.influence / 100,
+    y = i.influence / 100;
+  var v = [x, (x * o.speed * dt) / delta, 1 - y, 1 - (y * i.speed * dt) / delta];
+  return v[1] >= -1 && v[1] <= 2 && v[3] >= -1 && v[3] <= 2 ? v : null;
+}
+function keysWork(r, c, layers) {
+  var kind = KeyframeInterpolationType,
+    n = r.c.name,
+    opts = r.p,
+    mode = opts.mode || opts.ease,
+    curve = mode === 'Custom' ? [opts.X1, opts.Y1, opts.X2, opts.Y2] : tables.curves[mode],
+    samples = tables.samples[mode],
+    jobs = [],
+    total = 0,
+    i,
+    j,
+    p,
+    props;
+  if (curve && opts.reverse === 'On') curve = [1 - curve[2], 1 - curve[3], 1 - curve[0], 1 - curve[1]];
+  function prepare(p) {
+    var keys = p.selectedKeys;
+    if (!keys.length) return;
+    var type = p.propertyValueType,
+      V = PropertyValueType;
+    check(
+      !p.expression && (type === V.OneD || type === V.TwoD || type === V.ThreeD || p.isSpatial),
+      'Choose numeric keys without expressions'
+    );
+    var first = keys[0],
+      last = keys[keys.length - 1],
+      loop = n === 'Loop',
+      single = n === 'Keyframe utilities' && mode !== 'Smooth',
+      linear = mode === 'Linear' || samples,
+      style = mode === 'Hold' ? kind.HOLD : linear ? kind.LINEAR : kind.BEZIER;
+    check(
+      (single || keys.length >= 2) && last - first + 1 === keys.length,
+      'Select adjacent keys on each property'
+    );
+    check(p.isInterpolationTypeValid(style), 'Interpolation unavailable for this property');
+    check(
+      !p.isSpatial || (!samples && !loop && (single || mode === 'Linear' || mode === 'Smooth')),
+      'Separate dimensions for custom spatial easing'
+    );
+    var added = [],
+      edits = [],
+      k,
+      s,
+      a,
+      b,
+      dt,
+      delta,
+      t,
+      q,
+      value;
+    if (loop) {
+      var length = p.keyTime(last) - p.keyTime(first);
+      check(
+        last === p.numKeys && length > 0 && p.keyTime(last) + length * opts.count <= c.duration,
+        'Select the final interval and leave space for repeats'
+      );
+      for (s = 1; s <= opts.count; s++)
+        for (k = first + 1; k <= last; k++) added.push([p.keyTime(k) + length * s, p.keyValue(k)]);
+      check(json(p.keyValue(first)) === json(p.keyValue(last)), 'Loop endpoints must match');
+    } else
+      for (k = first; k <= last; k++) {
+        if (p.isSpatial) check(!p.keyRoving(k), 'Roving position keys are protected');
+        var edit = {
+          k: k,
+          inside: p.keyInInterpolationType(k),
+          outside: p.keyOutInterpolationType(k),
+          incoming: p.keyInTemporalEase(k),
+          outgoing: p.keyOutTemporalEase(k)
+        };
+        if (!single && ((k === first && k > 1) || (k === last && k < p.numKeys)))
+          check(
+            !p.keyTemporalContinuous(k) &&
+              !p.keyTemporalAutoBezier(k) &&
+              (k !== first || edit.inside !== kind.HOLD) &&
+              (k !== last || edit.outside !== kind.HOLD),
+            'Protected boundary. Select the full curve'
+          );
+        if (k > first || single || first === 1) edit.inside = style;
+        if (k < last || single || last === p.numKeys) edit.outside = style;
+        edits.push(edit);
+        if (k === first || single) continue;
+        a = components(p.keyValue(k - 1));
+        b = components(p.keyValue(k));
+        dt = p.keyTime(k) - p.keyTime(k - 1);
+        check(dt > 0.000001, 'Key interval too short');
+        delta = [];
+        for (q = 0; q < a.length; q++) delta.push(b[q] - a[q]);
+        if (samples) {
+          check(dt >= 4 * c.frameDuration, 'Procedural easing needs four frames');
+          var segments = samples.length - 1;
+          for (s = 1; s < segments; s++) {
+            t = opts.reverse === 'On' ? 1 - samples[segments - s] : samples[s];
+            value = [];
+            for (q = 0; q < a.length; q++) {
+              var v = a[q] + t * delta[q];
+              check(
+                (!p.hasMin || v >= p.minValue) && (!p.hasMax || v <= p.maxValue),
+                'Overshoot exceeds property range'
+              );
+              value.push(v);
+            }
+            added.push([p.keyTime(k - 1) + (dt * s) / segments, value.length === 1 ? value[0] : value]);
+          }
+        } else if (!linear) {
+          if (p.isSpatial) delta = [0];
+          edits[edits.length - 2].outgoing = temporal(curve, delta, dt, false);
+          edit.incoming = temporal(curve, delta, dt, true);
+        }
+      }
+    total += edits.length + added.length;
+    check(total <= 512, 'Reduce the number of selected keys or loops');
+    jobs.push({ property: p, edits: edits, added: added });
+  }
+  for (i = 0; i < layers.length; i++) {
+    props = layers[i].selectedProperties;
+    for (j = 0; j < props.length; j++) if (props[j].propertyType === PropertyType.PROPERTY) prepare(props[j]);
+  }
+  check(jobs.length, 'Select numeric keyframes');
+  return function () {
+    for (i = 0; i < jobs.length; i++) {
+      var job = jobs[i];
+      p = job.property;
+      for (j = 0; j < job.edits.length; j++) {
+        var e = job.edits[j];
+        p.setInterpolationTypeAtKey(e.k, e.inside, e.outside);
+        if (e.inside === kind.BEZIER || e.outside === kind.BEZIER) {
+          if (p.keyTemporalAutoBezier(e.k)) p.setTemporalAutoBezierAtKey(e.k, false);
+          if (p.keyTemporalContinuous(e.k)) p.setTemporalContinuousAtKey(e.k, false);
+          p.setTemporalEaseAtKey(e.k, e.incoming, e.outgoing);
+          p.setInterpolationTypeAtKey(e.k, e.inside, e.outside);
+        }
+      }
+      for (j = 0; j < job.added.length; j++) {
+        var item = job.added[j],
+          key = p.addKey(item[0]);
+        p.setValueAtKey(key, item[1]);
+        p.setInterpolationTypeAtKey(key, kind.LINEAR, kind.LINEAR);
+      }
+    }
+    return total + ' keys · ' + jobs.length + ' properties';
+  };
+}

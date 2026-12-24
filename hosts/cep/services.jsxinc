@@ -1,0 +1,108 @@
+function service(r, ctx) {
+  var comp = project.activeItem;
+  if (r.command === 'marker') {
+    check(ctx.comp && comp.markerProperty, 'Open a composition with marker support');
+    var markers = comp.markerProperty,
+      time = comp.time;
+    if (markers.numKeys)
+      check(
+        Math.abs(markers.keyTime(markers.nearestKeyIndex(time)) - time) > 0.00001,
+        'Marker already at playhead'
+      );
+    return function () {
+      markers.setValueAtTime(time, new MarkerValue('MotionKit'));
+      var index = markers.nearestKeyIndex(time);
+      check(
+        Math.abs(markers.keyTime(index) - time) < 0.00001 && markers.keyValue(index).comment === 'MotionKit',
+        'Check marker manually'
+      );
+      return 'Marker read back at ' + time + ' s';
+    };
+  }
+  if (r.command === 'bin') {
+    check(/\S/.test(r.path) && r.path.length <= 120 && !/[\\/:\r\n]/.test(r.path), 'Enter a plain bin name');
+    var root = project.rootFolder;
+    check(root.numItems <= 300, 'Too many root items for bounded bin lookup');
+    for (var i = 1; i <= root.numItems; i++)
+      if (root.item(i).name === r.path) {
+        check(root.item(i) instanceof FolderItem, 'Existing item is not a bin');
+        return function () {
+          return 'Existing bin · ' + r.path;
+        };
+      }
+    return function () {
+      var bin = project.items.addFolder(r.path);
+      check(bin && bin.name === r.path, 'Inspect new bin in Project');
+      return 'Created bin · ' + bin.name;
+    };
+  }
+  if (r.command === 'import') {
+    check(
+      /^\/[^\r\n]+\.(mp4|mov|m4v|m4a|wav|mp3|aac|jpg|jpeg|png|heic|mxf|webm)$/i.test(r.path) &&
+        !/(^|\/)\.\.?(\/|$)/.test(r.path),
+      'Invalid local output'
+    );
+    var file = new File(encodeURI(r.path).replace(/#/g, '%23'));
+    check(file.exists && file.length > 0, 'Output missing or drive disconnected');
+    var options = new ImportOptions(file);
+    options.sequence = false;
+    check(options.canImportAs(ImportAsType.FOOTAGE), 'Unsupported footage format');
+    options.importAs = ImportAsType.FOOTAGE;
+    return function () {
+      var item = project.importFile(options);
+      check(
+        item && item.file && item.file.fsName === file.fsName && !item.footageMissing,
+        'Import not confirmed. Inspect Project'
+      );
+      return 'Imported · ' + item.name;
+    };
+  }
+  return function () {
+    var seen = {},
+      findings = [],
+      i,
+      item,
+      path;
+    for (i = 1; i <= Math.min(300, project.numItems); i++) {
+      item = project.item(i);
+      if (item instanceof FootageItem && item.file) {
+        path = item.file.fsName;
+        if (item.footageMissing)
+          findings.push('Error · ' + item.name + ' offline. Reconnect storage or relink carefully');
+        if (seen[path])
+          findings.push(
+            'Review · ' +
+              item.name +
+              ' shares a file with ' +
+              seen[path] +
+              '. Check usage before consolidating'
+          );
+        seen[path] = item.name;
+        if (item.width * item.height > 24000000)
+          findings.push('Review · ' + item.name + ' exceeds 24 MP. Consider a smaller proxy');
+      }
+      if (item.useProxy && item.proxySource && item.proxySource.file && !item.proxySource.file.exists)
+        findings.push('Error · ' + item.name + ' proxy unavailable. Reconnect its drive');
+    }
+    if (ctx.comp) {
+      if (comp.numLayers > 200)
+        findings.push(
+          'Review · ' + comp.name + ' has ' + comp.numLayers + ' layers. Solo a subset for preview'
+        );
+      var props = comp.selectedProperties;
+      for (i = 0; i < Math.min(64, props.length); i++)
+        if (props[i].propertyType === PropertyType.PROPERTY && props[i].expressionError)
+          findings.push('Error · ' + props[i].name + ' expression failed. Inspect in AE');
+    }
+    return (
+      'Checked ' +
+      Math.min(300, project.numItems) +
+      ' of ' +
+      project.numItems +
+      ' items and up to 64 selected properties. ' +
+      findings.length +
+      ' findings. ' +
+      findings.slice(0, 25).join(' · ')
+    );
+  };
+}

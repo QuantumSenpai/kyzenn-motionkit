@@ -1,0 +1,644 @@
+// v1 editable output: compile bounded layer descriptions before creating any items.
+function compile(r, c, ctx) {
+  var p = r.p,
+    style = r.c.index,
+    cat = r.c.category,
+    reel = cat === 'Reels',
+    w = reel ? r.width : c.width,
+    h = reel ? r.height : c.height,
+    fps = reel ? (ctx.comp ? ctx.comp.fps : 30) : c.frameRate,
+    start = reel ? 0 : c.time + (p.delay || 0),
+    duration = p.duration || 1,
+    end = start + duration,
+    x = (w * p.x) / 100,
+    y = (h * p.y) / 100,
+    sz = p.size || 30,
+    unit = Math.min(w, h) / 1080,
+    dx = p.direction === 'Right' ? 1 : p.direction === 'Left' ? -1 : 0,
+    dy = p.direction === 'Down' ? 1 : p.direction === 'Up' ? -1 : 0,
+    layers = [],
+    i,
+    j,
+    d,
+    b,
+    t,
+    frame = 1 / fps;
+  var recipe = {
+    version: 1,
+    id: r.command,
+    name: r.c.name,
+    host: 'AE',
+    selection: reel ? 'photos' : 'composition',
+    parameters: p,
+    width: w,
+    height: h,
+    fps: fps,
+    layers: layers,
+    output: reel ? 'composition' : 'layers'
+  };
+  function add(kind, name, u, v, color) {
+    var item = {
+      kind: kind,
+      name: 'MK · ' + name,
+      pos: [u, v],
+      color: color || p.color,
+      from: start,
+      to: end,
+      tracks: [],
+      scale: 100,
+      angle: 0
+    };
+    layers.push(item);
+    return item;
+  }
+  function track(item, key, a, z, from, to) {
+    if (z > a) item.tracks.push([key, a, z, from, to]);
+  }
+  function box(name, u, v, width, height, color) {
+    var item = add('shape', name, u, v, color);
+    item.width = width;
+    item.height = height;
+    return item;
+  }
+  function label(text, u, v, color) {
+    var item = add('text', text.slice(0, 36).replace(/[\r\n]/g, ' '), u, v, color);
+    item.text = text;
+    item.size = sz;
+    return item;
+  }
+  function fade(item) {
+    track(item, 'Opacity', start, start + duration * 0.23, 0, 100);
+  }
+  function zoom(item, a, z) {
+    track(item, 'Scale', start, end, [a, a], [z, z]);
+  }
+  function slide(item, u, v) {
+    var dest = item.pos;
+    if (p.path === 'Arc' || p.path === 'Step') {
+      var mid = start + duration * 0.5;
+      track(item, 'Position', start, mid, [u, v], [(dest[0] + u) / 2, p.path === 'Arc' ? v - 80 : v]);
+      track(item, 'Position', mid, end, [(dest[0] + u) / 2, p.path === 'Arc' ? v - 80 : v], dest);
+    } else track(item, 'Position', start, end, [u, v], dest);
+  }
+  if (reel) {
+    check(
+      r.photos.length && r.photos.length <= ctx.photos.length,
+      'Select 1–64 online square-pixel stills in Project'
+    );
+    var used = {},
+      detailed = r.quality === 'Detailed',
+      lite = r.quality === 'Lite',
+      prev = 0,
+      total = 0;
+    var layout = [
+        [1, 1, 0.88, 0],
+        [2, 2, 0.94, 0],
+        [3, 3, 0.97, 0],
+        [3, 3, 1, 0],
+        [1, 1, 0.73, 13],
+        [1, 1, 0.74, 5],
+        [1, 3, 0.93, 0],
+        [3, 4, 0.91, 0],
+        [1, 1, 0.85, 2],
+        [1, 1, 1, 0],
+        [1, 1, 0.78, 0],
+        [1, 1, 0.97, 0],
+        [1, 1, 0.76, 8],
+        [2, 1, 0.96, 0],
+        [2, 3, 0.99, 0],
+        [4, 4, 0.92, 6]
+      ][style],
+      cols = layout[0],
+      rows = layout[1],
+      slots = cols * rows;
+    for (i = 0; i < r.photos.length; i++) {
+      var photo = r.photos[i],
+        src = null;
+      for (j = 0; j < ctx.photos.length; j++) if (ctx.photos[j].id === photo.id) src = ctx.photos[j];
+      check(src && !used[photo.id], 'Photo list changed. Refresh');
+      used[photo.id] = true;
+      duration = Math.max(frame, Math.round(photo.duration * fps) / fps);
+      start = i ? Math.round((total + Math.max(p.gap, -0.8 * Math.min(prev, duration))) * fps) / fps : 0;
+      end = start + duration;
+      total = end;
+      prev = duration;
+      var tile = i % slots,
+        cw = w / cols,
+        ch = h / rows,
+        bw = Math.max(2, cw * layout[2] - 2 * p.spacing),
+        bh = Math.max(2, ch * layout[2] - 2 * p.spacing);
+      x = cw * (0.5 + (tile % cols));
+      y = ch * (0.5 + Math.floor(tile / cols));
+      if (style === 10) y = h * 0.43;
+      var rotation = ((noise(p.seed, i) - 0.5) * layout[3] * p.variation) / 50;
+      var factor = (photo.fit ? Math.min : Math.max)(bw / src.width, bh / src.height),
+        s = factor * 100;
+      var u = x + (bw - src.width * factor) * (photo.x / 100 - 0.5),
+        v = y + (bh - src.height * factor) * (photo.y / 100 - 0.5);
+      if (detailed) {
+        b = box('Shadow ' + (i + 1), x + 6, y + 10, bw + 12, bh + 12, '#101010');
+        b.angle = rotation;
+        b.opacity = 40;
+      }
+      if (!lite) {
+        b = box(
+          'Card ' + (i + 1),
+          x,
+          y,
+          bw + 10,
+          bh + (style === 5 ? 55 : 10),
+          style === 5 ? '#ffffff' : p.color
+        );
+        b.angle = rotation;
+      }
+      b = add('photo', src.name, u, v);
+      b.source = photo.id;
+      b.angle = rotation;
+      b.scale = s;
+      if (!photo.fit) b.crop = [(x - u) / factor, (y - v) / factor, bw / factor, bh / factor];
+      if (p.transition) track(b, 'Opacity', start, start + Math.min(duration / 2, p.transition), 0, 100);
+      var movement = p.move * unit;
+      if (style === 11 || style === 2) zoom(b, s * (1 + p.move / 100), s);
+      else if (style === 8) track(b, 'Scale', start, end, [s, 1], [s, s]);
+      else if (style === 6 || style === 14) slide(b, u - dx * bw, v - (dy || 1) * bh);
+      else if (style === 9 || style === 0) zoom(b, s, s * (1 + p.move / 200));
+      else track(b, 'Position', start, end, [u - dx * movement, v - dy * movement], [u, v]);
+      if (!lite && p.caption && (slots === 1 || tile === 0)) label(p.caption, w / 2, h * 0.9, p.color);
+    }
+    for (i = 0; i < layers.length; i++) if (slots > 1 || style === 12) layers[i].to = total;
+    start = 0;
+    end = total;
+    var back = box('Background', w / 2, h / 2, w, h, p.bg);
+    layers.unshift(layers.pop());
+    back.radius = 0;
+  } else if (cat === 'Typography') {
+    check(r.units.length && /\S/.test(p.script), 'Enter text');
+    var cues = p.manual ? p.manual.split(',') : [],
+      tokens = 0;
+    for (i = 0; i < r.units.length; i++) {
+      var parts = r.units[i],
+        line = parts.join('');
+      duration = i < cues.length ? Number(cues[i]) : p.duration;
+      check(duration >= 0.1 && duration <= 120 && /\S/.test(line), 'Check text and cue lengths');
+      end = start + duration;
+      var focus =
+        (p.hierarchy === 'First line' && i === 0) ||
+        (p.hierarchy === 'Last line' && i === r.units.length - 1);
+      var baseline = style === 12 ? h * 0.82 : style === 13 ? h * 0.9 : y;
+      if (style === 9 || style === 12 || style === 13) {
+        b = box(
+          'Highlight',
+          x,
+          baseline,
+          Math.min(w * 0.94, parts.length * sz * 0.66 + 40),
+          sz * 1.7,
+          style === 13 ? p.bg : p.color
+        );
+        track(b, 'Scale', start, start + duration * 0.5, [1, 100], [100, 100]);
+      }
+      b = label(line, x, baseline, p.ink);
+      b.size = sz * (focus ? 1.35 : 1);
+      fade(b);
+      if (style <= 3 || style === 6 || style === 8 || style === 10) {
+        b.frames = [];
+        var steps = Math.min(
+          32,
+          Math.max(1, Math.floor(duration * fps * 0.75)),
+          style <= 3 ? parts.length : 16
+        );
+        for (j = 0; j <= steps; j++) {
+          var progress = j / steps,
+            cut = Math.round(parts.length * progress),
+            text = parts.slice(0, cut).join('');
+          if (style === 0 && j < steps) text += '|';
+          if (style === 1)
+            for (var g = cut; g < parts.length; g++)
+              text += String.fromCharCode(65 + Math.floor(noise(j, g) * 26));
+          if (style === 6)
+            text = /\d/.test(line)
+              ? line.replace(/\d{1,12}/g, function (v) {
+                  return String(Math.round(Number(v) * progress));
+                })
+              : Math.round(100 * progress) + '%';
+          if (style === 10 && progress < 0.45) text = r.units[(i + 1) % r.units.length].join('');
+          if (style === 8) text = line;
+          b.frames.push([
+            start + duration * 0.75 * progress,
+            text || ' ',
+            style === 8 ? Math.round((1 - progress) * 180) : 0
+          ]);
+          tokens += text.length;
+        }
+      } else if (style === 4 || style === 5 || style === 11 || style === 14)
+        zoom(b, style === 5 ? 145 : style === 4 ? 35 : 90, 100);
+      else if (style === 7) {
+        slide(b, x, baseline + sz);
+        b.maskText = true;
+      } else if (style === 12) slide(b, x - w * 0.35, baseline);
+      start = end;
+    }
+    check(tokens < 80000, 'Reduce the text or number of cues');
+  } else if (cat === 'Shape') {
+    b = box('Rectangle', x, y, (w * p.width) / 100, (h * p.height) / 100);
+    fade(b);
+  } else if (cat === 'Figma') {
+    var S = p.scale / 100,
+      A = 360 * S,
+      H = 180 * S;
+    sz *= S;
+    function cursor(u, v, title, color) {
+      var arrow = add('cursor', 'Pointer', u, v, color);
+      arrow.scale = p.scale;
+      slide(arrow, u - dx * A, v - dy * A);
+      if (title) {
+        var tag = label(title, u + 80 * S, v + 74 * S, color);
+        slide(tag, tag.pos[0] - dx * A, tag.pos[1] - dy * A);
+      }
+    }
+    function frameBox(u, v) {
+      var edge = box('Selection', u, v, A, H);
+      edge.stroke = true;
+      return edge;
+    }
+    if (style <= 2) {
+      if (style === 2) slide(box('Dragged frame', x, y, A, H, p.bg), x - dx * A, y - dy * A);
+      cursor(x, y, p.name, p.color);
+      if (style === 0) cursor(x + A * 0.4, y - H, p.content, '#ff8064');
+    } else if (style === 3 || style === 4 || style === 5 || style === 17) {
+      if (style === 17) for (i = -1; i <= 1; i++) box('Object', x + (i * A) / 3, y, A / 4, H * 0.7, p.bg);
+      b = frameBox(x, y);
+      zoom(b, 55, 100);
+      if (style === 4)
+        for (i = 0; i < 9; i++)
+          if (i !== 4)
+            box('Handle', x + (((i % 3) - 1) * A) / 2, y + ((Math.floor(i / 3) - 1) * H) / 2, 14 * S, 14 * S);
+      if (style === 5) label(p.name, x, y - H * 0.7);
+    } else if (style === 6 || style === 13) {
+      b = box('Bubble', x, y, A, H, p.bg);
+      zoom(b, 60, 100);
+      label(style === 6 ? p.name + '\r' + p.content : 'Copy\rDuplicate\r' + p.content, x, y);
+      if (style === 6) cursor(x - A * 0.5, y + H * 0.5, '', p.color);
+    } else if (style === 7 || style === 8 || style === 9) {
+      b = box('Highlight', x, y, A, sz * 1.6);
+      track(b, 'Scale', start, end, [1, 100], [100, 100]);
+      b = label(p.content, x, y, p.bg);
+      if (style === 8)
+        b.frames = [
+          [start, p.name, 0],
+          [start + duration * 0.5, p.content, 0]
+        ];
+    } else if (style === 10 || style === 11 || style === 12 || style === 16 || style === 18) {
+      for (i = 0; i < (style === 10 ? 3 : 2); i++) {
+        var dest = x + (i - 0.5) * A * 0.65;
+        b = box(
+          'Component ' + (i + 1),
+          style === 11 || style === 18 ? x : dest,
+          y,
+          A * 0.6,
+          H,
+          i ? p.color : p.bg
+        );
+        if (style === 16) zoom(b, 15, 100);
+        else if (style === 11) zoom(b, i ? 0 : 100, i ? 100 : 0);
+        else if (style === 18) track(b, 'Position', start, end, [x + i * A, y], [x + (i - 1) * A, y]);
+        else slide(b, style === 12 ? x - A * 0.325 : dest, y + (style === 10 ? (i - 1) * H : 0));
+      }
+    } else if (style === 15) {
+      for (i = 0; i < 16; i++) {
+        b = box(
+          'Pixel',
+          x + ((i % 4) - 1.5) * 60 * S,
+          y + (Math.floor(i / 4) - 1.5) * 60 * S,
+          58 * S,
+          58 * S
+        );
+        b.from += (i * duration) / 20;
+      }
+    } else {
+      box('Horizontal guide', x, y, style === 19 ? A : w, p.stroke);
+      if (style === 14) box('Vertical guide', x, y, p.stroke, h);
+      else {
+        for (i = -1; i <= 1; i += 2) box('End', x + (i * A) / 2, y, p.stroke, 32 * S);
+        label(Math.round(A) + ' px', x, y - sz);
+      }
+    }
+    for (i = 0; i < layers.length; i++) {
+      b = layers[i];
+      if (p.overshoot && (b.kind === 'cursor' || b.kind === 'text')) {
+        var mid = start + duration * 0.3;
+        track(
+          b,
+          'Scale',
+          start,
+          mid,
+          [b.scale * 0.85, b.scale * 0.85],
+          [b.scale + p.overshoot, b.scale + p.overshoot]
+        );
+        track(
+          b,
+          'Scale',
+          mid,
+          start + duration * 0.5,
+          [b.scale + p.overshoot, b.scale + p.overshoot],
+          [b.scale, b.scale]
+        );
+      }
+      if (p.enter === 'Fade') fade(b);
+      if (p.enter === 'Slide' && !b.tracks.length) slide(b, b.pos[0] - dx * 80, b.pos[1] - dy * 80);
+      if (p.exit === 'Fade') track(b, 'Opacity', end - duration * 0.2, end, 100, 0);
+      if (p.exit === 'Slide')
+        track(b, 'Position', end, end + duration * 0.2, b.pos, offset(b.pos, [dx * 80, dy * 80]));
+      if (p.exit === 'Slide') b.to = end + duration * 0.2;
+    }
+    if (p.exit === 'Slide') end += duration * 0.2;
+  } else check(false, 'Unsupported recipe');
+  check(
+    layers.length <= 96 && end <= 3600 && (reel || end <= c.duration + 0.00001),
+    'Use fewer layers or leave more time in the composition'
+  );
+  recipe.duration = end;
+  return recipe;
+}
+function rgb(hex) {
+  return [
+    parseInt(hex.substr(1, 2), 16) / 255,
+    parseInt(hex.substr(3, 2), 16) / 255,
+    parseInt(hex.substr(5, 2), 16) / 255
+  ];
+}
+function polygon(vertices) {
+  var s = new Shape();
+  s.vertices = vertices;
+  s.closed = true;
+  return s;
+}
+function addShape(c, b, p) {
+  var l = c.layers.addShape(),
+    root = l.property('ADBE Root Vectors Group'),
+    path;
+  if (b.kind === 'cursor') {
+    path = root.addProperty('ADBE Vector Shape - Group');
+    path.property('ADBE Vector Shape').setValue(
+      polygon([
+        [0, 0],
+        [8, 57],
+        [20, 42],
+        [33, 65],
+        [44, 58],
+        [30, 36],
+        [52, 33]
+      ])
+    );
+  } else {
+    path = root.addProperty('ADBE Vector Shape - Rect');
+    path.property('ADBE Vector Rect Size').setValue([b.width, b.height]);
+    path.property('ADBE Vector Rect Roundness').setValue(b.radius === 0 ? 0 : p.radius || 0);
+  }
+  var paint = root.addProperty(b.stroke ? 'ADBE Vector Graphic - Stroke' : 'ADBE Vector Graphic - Fill');
+  paint.property(b.stroke ? 'ADBE Vector Stroke Color' : 'ADBE Vector Fill Color').setValue(rgb(b.color));
+  if (b.stroke) paint.property('ADBE Vector Stroke Width').setValue(p.stroke);
+  prop(l, 'Anchor Point').setValue([0, 0]);
+  return l;
+}
+function maskRect(l, x, y, w, h) {
+  var mask = l.property('ADBE Mask Parade').addProperty('ADBE Mask Atom');
+  var path = mask.property('ADBE Mask Shape');
+  path.setValue(
+    polygon([
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h]
+    ])
+  );
+  return path;
+}
+function animate(l, tr, easing) {
+  var a = tr[1],
+    z = tr[2],
+    from = tr[3],
+    to = tr[4],
+    property = prop(l, tr[0]),
+    samples = tables.samples[easing],
+    curve = tables.curves[easing],
+    u = components(from),
+    v = components(to),
+    delta = [],
+    i,
+    j;
+  for (i = 0; i < u.length; i++) delta.push(v[i] - u[i]);
+  if (samples) {
+    for (i = 0; i < samples.length; i++) {
+      var vals = [];
+      for (j = 0; j < u.length; j++) vals.push(u[j] + delta[j] * samples[i]);
+      if (tr[0] === 'Opacity') vals[0] = Math.max(0, Math.min(100, vals[0]));
+      property.setValueAtTime(a + ((z - a) * i) / (samples.length - 1), vals.length === 1 ? vals[0] : vals);
+    }
+  } else {
+    property.setValueAtTime(a, from);
+    property.setValueAtTime(z, to);
+    if (curve && easing !== 'Linear') {
+      var first = property.nearestKeyIndex(a),
+        last = property.nearestKeyIndex(z);
+      if (property.isSpatial) delta = [0];
+      property.setTemporalEaseAtKey(
+        first,
+        property.keyInTemporalEase(first),
+        temporal(curve, delta, z - a, false)
+      );
+      property.setTemporalEaseAtKey(
+        last,
+        temporal(curve, delta, z - a, true),
+        property.keyOutTemporalEase(last)
+      );
+    }
+  }
+}
+function generate(r, c, ctx) {
+  var data = compile(r, c, ctx),
+    p = r.p,
+    font = null,
+    i,
+    j,
+    b,
+    reel = data.output === 'composition',
+    keys = 0;
+  var foreground = null;
+  if (r.c.name === 'Text Behind Subject') {
+    check(!ctx.issue && c.selectedLayers.length === 1, 'Select one visible 2D foreground');
+    foreground = c.selectedLayers[0];
+    check(
+      foreground.hasTrackMatte ||
+        (foreground.source instanceof FootageItem && foreground.source.mainSource.hasAlpha),
+      'Use a foreground with alpha or a track matte'
+    );
+  }
+  for (i = 0; i < data.layers.length; i++) {
+    b = data.layers[i];
+    keys += b.frames ? b.frames.length : 0;
+    keys += b.tracks.length * (tables.samples[p.ease] ? tables.samples[p.ease].length : 2);
+    if (b.kind === 'text' && p.font && p.font !== 'System' && !font) {
+      var fonts = app.fonts.getFontsByFamilyNameAndStyleName(
+        p.font,
+        Number(p.weight) >= 600 ? 'Bold' : 'Regular'
+      );
+      check(fonts.length && !fonts[0].isSubstitute, 'Choose an installed font and weight or System');
+      font = fonts[0].postScriptName;
+    }
+  }
+  check(keys <= 1024, 'Reduce generated keys or choose a cubic curve');
+  return function () {
+    if (reel)
+      c = project.items.addComp('MK · ' + data.name, data.width, data.height, 1, data.duration, data.fps);
+    var count = c.numLayers,
+      l;
+    for (i = 0; i < data.layers.length; i++) {
+      b = data.layers[i];
+      if (b.kind === 'photo') {
+        var source = project.itemByID(b.source);
+        l = c.layers.add(source, data.duration);
+        if (b.crop)
+          maskRect(
+            l,
+            source.width / 2 + b.crop[0] - b.crop[2] / 2,
+            source.height / 2 + b.crop[1] - b.crop[3] / 2,
+            b.crop[2],
+            b.crop[3]
+          );
+      } else if (b.kind === 'text') {
+        l = c.layers.addText(b.text);
+        var text = l.property('ADBE Text Properties').property('ADBE Text Document'),
+          doc = text.value;
+        doc.fontSize = b.size;
+        doc.applyFill = true;
+        doc.fillColor = rgb(b.color);
+        if (font) doc.font = font;
+        doc.justification =
+          p.align === 'left'
+            ? ParagraphJustification.LEFT_JUSTIFY
+            : p.align === 'right'
+              ? ParagraphJustification.RIGHT_JUSTIFY
+              : ParagraphJustification.CENTER_JUSTIFY;
+        doc.leading = b.size * (p.leading || 1.2);
+        doc.autoLeading = false;
+        var tracking = Math.round(((p.tracking || 0) * 1000) / b.size);
+        doc.tracking = tracking;
+        text.setValue(doc);
+        var rect = l.sourceRectAtTime(0, false);
+        prop(l, 'Anchor Point').setValue([0, rect.top + rect.height / 2]);
+        if (b.maskText) {
+          var path = maskRect(l, rect.left, rect.top, rect.width, rect.height),
+            full = path.value,
+            left = rect.left,
+            top = rect.top;
+          path.setValueAtTime(
+            b.from,
+            polygon([
+              [left, top],
+              [left + rect.width, top],
+              [left + rect.width, top + 1],
+              [left, top + 1]
+            ])
+          );
+          path.setValueAtTime(b.from + (b.to - b.from) * 0.65, full);
+        }
+        if (b.frames)
+          for (j = 0; j < b.frames.length; j++) {
+            doc.text = b.frames[j][1] || ' ';
+            doc.tracking = tracking + b.frames[j][2];
+            text.setValueAtTime(b.frames[j][0], doc);
+          }
+      } else l = addShape(c, b, p);
+      if (foreground) l.moveAfter(foreground);
+      l.name = b.name.slice(0, 120);
+      l.inPoint = b.from;
+      l.outPoint = b.to;
+      prop(l, 'Position').setValue(b.pos);
+      prop(l, 'Scale').setValue([b.scale, b.scale]);
+      prop(l, 'Rotate Z').setValue(b.angle);
+      if (b.opacity) prop(l, 'Opacity').setValue(b.opacity);
+      for (j = 0; j < b.tracks.length; j++) animate(l, b.tracks[j], p.ease);
+    }
+    check(c.numLayers === count + data.layers.length, 'Layer count mismatch');
+    return data.name + ' · ' + data.layers.length + ' layers' + (reel ? ' · 1 composition' : '');
+  };
+}
+function speakerWork(r, c, layers) {
+  var n = r.c.index,
+    p = r.p,
+    l = layers[0],
+    matte,
+    a;
+  check(layers.length === 1 && !l.parent, 'Select one unparented portrait');
+  function matches(layer) {
+    return (
+      layer &&
+      layer.source instanceof FootageItem &&
+      layer.source.file &&
+      !layer.source.footageMissing &&
+      layer.source.mainSource.isStill &&
+      decodeURIComponent(layer.source.file.name) === p.source
+    );
+  }
+  if (n === 0 || n === 2)
+    check(/\S/.test(p.source) && !/[\\/:\r\n]/.test(p.source), 'Enter a filename without a path');
+  if (n === 0) check(matches(l), 'Select the portrait still matching the filename');
+  if (n === 2) {
+    matte = l.index > 1 ? c.layer(l.index - 1) : null;
+    check(
+      matches(matte) &&
+        !matte.locked &&
+        !matte.enabled &&
+        !matte.threeDLayer &&
+        matte.source.mainSource.hasAlpha &&
+        !matte.isTrackMatte &&
+        !matte.hasTrackMatte &&
+        !l.hasTrackMatte &&
+        !l.isTrackMatte &&
+        l.setTrackMatte,
+      'Place a hidden, unlocked matching alpha still immediately above the selected portrait. Existing mattes are protected'
+    );
+  }
+  if (n === 1) editable(prop(l, 'Position'));
+  if (n === 3) var rect = bounds(l, c);
+  if (n >= 6) {
+    var opacity = editable(prop(l, 'Opacity'), n === 7);
+    a = (n === 6 ? l.inPoint : l.outPoint - p.duration) + (n === 6 ? p.delay : -p.delay);
+    if (opacity.numKeys)
+      check(
+        opacity.keyTime(opacity.numKeys) < a && opacity.keyValue(opacity.numKeys) === 100,
+        'Exit must follow a completed fade to 100%'
+      );
+    check(a >= l.inPoint && a + p.duration <= l.outPoint, 'Shorten animation');
+  }
+  return function () {
+    if (n === 0) return 'Portrait matched · ' + p.source;
+    if (n === 2) {
+      l.setTrackMatte(matte, TrackMatteType.ALPHA);
+      check(l.trackMatteLayer === matte, 'Matte assignment not confirmed');
+    }
+    if (n === 1) prop(l, 'Position').setValue([(c.width * p.x) / 100, (c.height * p.y) / 100]);
+    if (n === 3) {
+      var b = addShape(
+        c,
+        {
+          kind: 'shape',
+          color: p.color,
+          width: rect.max[0] - rect.min[0],
+          height: rect.max[1] - rect.min[1],
+          stroke: true
+        },
+        { stroke: p.width }
+      );
+      b.name = 'MK · Portrait frame';
+      prop(b, 'Position').setValue(rect.center);
+    }
+    if (n === 4 || n === 5) {
+      var text = c.layers.addText(p.text);
+      text.name = 'MK · ' + r.c.name;
+      prop(text, 'Position').setValue([c.width * 0.1, c.height * (n === 4 ? 0.78 : 0.86)]);
+    }
+    if (n >= 6) animate(l, ['Opacity', a, a + p.duration, n === 6 ? 0 : 100, n === 6 ? 100 : 0], p.ease);
+    return r.c.name;
+  };
+}

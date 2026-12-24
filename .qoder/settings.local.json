@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd /Users/kyzenn/Projects/kyzenn-motionkit && git status --short && echo \"---LOG---\" && git log --oneline -5 2>/dev/null; echo \"---FILES---\" && ls -la)",
+      "Bash(cd /Users/kyzenn/Projects/kyzenn-motionkit && echo \"===companion===\" && find companion -type f -not -path '*/.build/*' | head -50 && echo \"===src===\" && find src -type f | sort && echo \"===hosts===\" && find hosts -type f | sort && echo \"===tests===\" && find tests -type f | sort && echo \"===docs===\" && find docs -type f | sort | head -40)",
+      "Bash(node:*)",
+      "Bash(wc:*)",
+      "Bash(node tests/companion.mjs --help 2>&1 | head -40)",
+      "Bash(node tests/packages.mjs 2>&1 | tail -30)"
+    ]
+  }
+}

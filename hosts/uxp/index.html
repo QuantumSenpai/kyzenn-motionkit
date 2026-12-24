@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+  <head>
+    <style>
+      body {
+        background-color: #191919;
+        color: #f0f0f0;
+        padding: 12px;
+        overflow: auto;
+      }
+      .brand {
+        color: #c6f64a;
+        font-size: 15px;
+        font-weight: bold;
+      }
+      .bar {
+        height: 6px;
+        background-color: #c6f64a;
+        margin-bottom: 5px;
+      }
+      .row {
+        margin-bottom: 9px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="brand">MotionKit</div>
+    <div class="row"><div id="status" role="status">Initialising</div>
+    <sp-button id="refresh">Refresh selection</sp-button>
+    <div id="context"></div>
+    <sp-button id="bin">New bin</sp-button>
+    <sp-button id="import">Import media</sp-button>
+    <sp-button id="marker">Mark playhead</sp-button></div>
+    <div class="row">
+      <div class="brand">Media dock</div>
+      <sp-textfield id="sessionKey" type="password" placeholder="Companion session key"></sp-textfield>
+      <sp-button id="pair">Connect</sp-button>
+      <sp-button id="rescan">Refresh jobs</sp-button>
+      <div id="mediaStatus" role="status">Start motionkit to pair. Editing works offline.</div>
+      <div id="mediaControls"></div>
+      <div id="jobList"></div>
+    </div>
+    <div class="row">Smart reel planner · 6 photos</div>
+    <sp-button id="style">Next style</sp-button>
+    <sp-button id="length">Change length</sp-button>
+    <div class="row" id="title"></div>
+    <div id="plan"></div>
+    <div class="row">Select 1–32 stills in Project, then refresh. Each style uses native cuts only. Existing tracks are read-only. Randomise uses the absolute angle as its range (maximum 100°, seed 24). Trim caps each new clip to an equal share of the target and may leave gaps.
+    <sp-button id="mode">Output · Cuts</sp-button>
+    <sp-textfield id="angle" value="12" placeholder="Rotation °"></sp-textfield>
+    <sp-button id="assemble">Create new sequence</sp-button>
+    <div>Creation and import are separate from any undoable edits.</div>
+    <div id="unsupported"></div></div>
+    <script src="./panel.js"></script>
+  </body>
+</html>

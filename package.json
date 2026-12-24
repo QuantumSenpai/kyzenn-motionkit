@@ -1,0 +1,28 @@
+{
+  "name": "kyzenn-motionkit",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "author": "Kyzenn",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --strictPort",
+    "build": "tsc && node build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "bench": "node tests/performance.mjs",
+    "build:companion": "sh companion/build.sh",
+    "package": "npm run build && npm run build:companion && node tests/packages.mjs",
+    "test:media": "node tests/companion.mjs",
+    "test:media:browser": "node tests/companion.mjs --browser",
+    "bench:media": "node tests/companion.mjs --workload",
+    "preview:cep": "vite preview --outDir dist/cep --host 127.0.0.1 --port 4183 --strictPort"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
