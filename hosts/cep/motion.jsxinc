@@ -89,7 +89,7 @@ function motion(r, c, layers) {
     check(count >= (n === 'Distribute' ? 3 : 2), 'Select more layers');
   if (n === 'Align' || n === 'Distribute' || n === 'Fit and fill' || n === 'Anchor point')
     check(c.pixelAspect === 1, 'Use square pixels');
-  if (n === 'Precompose') check(/\S/.test(p.name) && !/[\\/:\r\n]/.test(p.name), 'Invalid composition name');
+  if (n === 'Precompose') check(validName(p.name), 'Invalid composition name');
   if (n === 'Match transform') {
     if (p.mode === 'Copy') {
       check(count === 1, 'Select one source');
@@ -281,17 +281,55 @@ function motion(r, c, layers) {
       prop(ctl, 'Position').setValue([(c.width * p.x) / 100, (c.height * p.y) / 100]);
       if (p.parent === 'Yes') for (i = 0; i < count; i++) layers[i].parent = ctl;
     }
-    if (n === 'Precompose')
-      check(
-        c.layers.precompose(
-          indices.sort(function (x, y) {
-            return x - y;
-          }),
-          p.name,
-          true
-        ),
-        'Precompose failed'
-      );
+    if (n === 'Precompose') {
+      indices.sort(function (x, y) {
+        return x - y;
+      });
+      var preStart = Math.min(layers[0].inPoint, layers[0].outPoint),
+        preEnd = Math.max(layers[0].inPoint, layers[0].outPoint),
+        exprBudget = 4000,
+        preserveTime = false;
+      function hasExpr(group) {
+        if (!group || !group.numProperties) return false;
+        for (var idx = 1; idx <= group.numProperties; idx++) {
+          if (--exprBudget < 0) return true;
+          var pr = group.property(idx);
+          if (pr.propertyType !== PropertyType.PROPERTY) {
+            if (hasExpr(pr)) return true;
+          } else if (pr.expressionEnabled) return true;
+        }
+        return false;
+      }
+      for (i = 0; i < count; i++) {
+        preStart = Math.min(preStart, layers[i].inPoint, layers[i].outPoint);
+        preEnd = Math.max(preEnd, layers[i].inPoint, layers[i].outPoint);
+        if (!preserveTime && hasExpr(layers[i])) preserveTime = true;
+      }
+      var precomp = c.layers.precompose(indices, p.name, true);
+      check(precomp, 'Precompose failed');
+      if (preEnd > preStart) {
+        var wrap = c.layer(indices[0]);
+        check(wrap && wrap.source === precomp, 'Precompose mismatch');
+        if (preserveTime) {
+          // Keep internal comp time intact when expressions are active; trim wrapper bounds only.
+          var lo = Math.max(0, preStart),
+            hi = Math.min(c.duration, preEnd);
+          if (hi > lo) {
+            wrap.inPoint = lo;
+            wrap.outPoint = hi;
+          }
+        } else {
+          for (i = 1; i <= precomp.numLayers; i++) precomp.layer(i).startTime -= preStart;
+          precomp.duration = Math.max(
+            c.frameDuration,
+            Math.ceil((preEnd - preStart) / c.frameDuration - 0.0001) * c.frameDuration
+          );
+          wrap.startTime = preStart;
+          wrap.inPoint = preStart;
+          wrap.outPoint = preEnd;
+        }
+      }
+    }
     if (n === 'Reverse order' && p.order !== 'Reverse timing') {
       layers.sort(function (x, y) {
         return x.index - y.index;
@@ -340,6 +378,72 @@ function motion(r, c, layers) {
           'Trim readback differs'
         );
     }
-    return n + ' · ' + count + ' layers';
+    return n + (n === 'Rotation' ? ' · read back ' + observed[0] + '°' : '') + ' · ' + count + ' layers';
   };
+}
+
+// Private. The only implemented pixel scope is the stack below one selected layer.
+function pixelStack(c, plan) {
+  var selected = c.selectedLayers, target = selected[0], layer = plan.layers[0],
+    step = c.frameDuration, nativeName = 'ADBE Mosaic', count = layer.end - layer.start,
+    effect, group, hit, i, prop, j, version = '';
+  check(c === app.project.activeItem && selected.length === 1 && target.id === layer.target &&
+    !target.locked && target.enabled && plan.layers.length === 1 && plan.scope === 'stack',
+    'Select one stack anchor and confirm the entire stack below it');
+  check(plan.context.width === c.width && plan.context.height === c.height &&
+    Math.abs(plan.context.fps * step - 1) < 0.00001 &&
+    (plan.intent.placement !== 'playhead' || Math.round(c.time / step) === layer.start), 'Placement changed');
+  check(plan.provider === 'builtin' && plan.effects.length === 1 &&
+    plan.effects[0].matchName === nativeName && target.property('ADBE Effect Parade').canAddProperty(nativeName),
+    'Mosaic unavailable on target');
+  var installed = app.effects;
+  for (i = 0; i < installed.length; i++)
+    if (installed[i].matchName === nativeName) version = installed[i].version;
+  check(version && plan.effects[0].version === version, 'Effect version changed. Preview again');
+  check((count === 1 || count === 2 || count === 4 || count === 6) && layer.keys.length === count &&
+    layer.start % 1 === 0 && layer.start >= 0 && layer.start * step >= target.inPoint - 0.000001 &&
+    layer.end * step <= Math.min(target.outPoint, c.duration) + 0.000001, 'Invalid hit span');
+  for (i = 0; i < count; i++) {
+    var key = layer.keys[i];
+    check(key.frame === layer.start + i && key.blocks % 1 === 0 && key.blocks >= 32 && key.blocks <= 56,
+      'Invalid mosaic sample');
+  }
+  app.beginUndoGroup('MotionKit Pixel');
+  try {
+    hit = c.layers.addSolid([1,1,1], 'MotionKit Pixel', c.width, c.height, c.pixelAspect, c.duration);
+    hit.adjustmentLayer = true;
+    hit.motionBlur = false;
+    hit.inPoint = layer.start * step;
+    hit.outPoint = layer.end * step;
+    hit.moveBefore(target);
+    group = hit.property('ADBE Effect Parade');
+    check(group.canAddProperty(nativeName), 'Cannot add Mosaic');
+    var index = group.addProperty(nativeName).propertyIndex;
+    effect = hit.property('ADBE Effect Parade').property(index);
+    check(effect.matchName === nativeName, 'Unexpected effect');
+    for (j = 1; j <= 2; j++) {
+      prop = effect.property(nativeName + '-000' + j);
+      check(prop && prop.propertyValueType === PropertyValueType.OneD, 'Unknown Mosaic parameter');
+      for (i = 0; i < count; i++) {
+        var blocks = layer.keys[i].blocks;
+        if (j === 2) blocks = Math.max(1, Math.round(blocks * c.height / c.width));
+        var time = layer.keys[i].frame * step;
+        if (count === 1) prop.setValue(blocks);
+        else {
+          prop.setValueAtTime(time, blocks);
+          prop.setInterpolationTypeAtKey(i + 1, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.HOLD);
+        }
+        check(prop.valueAtTime(time, false) === blocks, 'Mosaic readback mismatch');
+      }
+    }
+    check(hit.adjustmentLayer && hit.index + 1 === target.index &&
+      Math.abs(hit.inPoint / step - layer.start) < 0.0001 && Math.abs(hit.outPoint / step - layer.end) < 0.0001,
+      'Adjustment range mismatch');
+    return {id:hit.id, name:hit.name, start:layer.start, end:layer.end, effect:effect.matchName};
+  } catch (e) {
+    throw Error(String(e) + '. Check partial adjustment and solid. Undo MotionKit Pixel once and refresh.');
+  } finally {
+    try { if (hit) hit.selected = false; target.selected = true; }
+    finally { app.endUndoGroup(); }
+  }
 }

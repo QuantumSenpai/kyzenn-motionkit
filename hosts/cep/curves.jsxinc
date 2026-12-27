@@ -52,7 +52,9 @@ function keysWork(r, c, layers) {
     p,
     props;
   if (curve && opts.reverse === 'On') curve = [1 - curve[2], 1 - curve[3], 1 - curve[0], 1 - curve[1]];
+  // A property can appear in more than one selection traversal.
   function prepare(p) {
+    for (var h = 0; h < jobs.length; h++) if (jobs[h].property === p) return;
     var keys = p.selectedKeys;
     if (!keys.length) return;
     var type = p.propertyValueType,
@@ -73,9 +75,12 @@ function keysWork(r, c, layers) {
     );
     check(p.isInterpolationTypeValid(style), 'Interpolation unavailable for this property');
     check(
-      !p.isSpatial || (!samples && !loop && (single || mode === 'Linear' || mode === 'Smooth')),
+      !p.isSpatial || (!samples && !loop && (single || mode === 'Linear' || (curve && curve[1]>=0 && curve[3]<=1))),
       'Separate dimensions for custom spatial easing'
     );
+    var incoming = opts.side !== 'Outgoing',
+      outgoing = opts.side !== 'Incoming';
+    check(!samples || (incoming && outgoing), 'Sampled curves require both sides');
     var added = [],
       edits = [],
       k,
@@ -106,16 +111,16 @@ function keysWork(r, c, layers) {
           incoming: p.keyInTemporalEase(k),
           outgoing: p.keyOutTemporalEase(k)
         };
-        if (!single && ((k === first && k > 1) || (k === last && k < p.numKeys)))
+        if (!single) check(edit.inside !== kind.HOLD && edit.outside !== kind.HOLD, 'Hold keys are protected');
+        if (!single && (k === first || k === last || !incoming || !outgoing))
           check(
             !p.keyTemporalContinuous(k) &&
-              !p.keyTemporalAutoBezier(k) &&
-              (k !== first || edit.inside !== kind.HOLD) &&
-              (k !== last || edit.outside !== kind.HOLD),
+              !p.keyTemporalAutoBezier(k),
             'Protected boundary. Select the full curve'
           );
-        if (k > first || single || first === 1) edit.inside = style;
-        if (k < last || single || last === p.numKeys) edit.outside = style;
+        if (single || (incoming && k > first)) edit.inside = style;
+        if (single || (outgoing && k < last)) edit.outside = style;
+        edit.skip = !single && ((k === first && !outgoing) || (k === last && !incoming));
         edits.push(edit);
         if (k === first || single) continue;
         a = components(p.keyValue(k - 1));
@@ -141,9 +146,13 @@ function keysWork(r, c, layers) {
             added.push([p.keyTime(k - 1) + (dt * s) / segments, value.length === 1 ? value[0] : value]);
           }
         } else if (!linear) {
-          if (p.isSpatial) delta = [0];
-          edits[edits.length - 2].outgoing = temporal(curve, delta, dt, false);
-          edit.incoming = temporal(curve, delta, dt, true);
+          if (p.isSpatial) {
+            var length2=0;
+            for(q=0;q<delta.length;q++)length2+=delta[q]*delta[q];
+            delta=[Math.sqrt(length2)];
+          }
+          if (outgoing) edits[edits.length - 2].outgoing = temporal(curve, delta, dt, false);
+          if (incoming) edit.incoming = temporal(curve, delta, dt, true);
         }
       }
     total += edits.length + added.length;
@@ -161,6 +170,7 @@ function keysWork(r, c, layers) {
       p = job.property;
       for (j = 0; j < job.edits.length; j++) {
         var e = job.edits[j];
+        if (e.skip) continue;
         p.setInterpolationTypeAtKey(e.k, e.inside, e.outside);
         if (e.inside === kind.BEZIER || e.outside === kind.BEZIER) {
           if (p.keyTemporalAutoBezier(e.k)) p.setTemporalAutoBezierAtKey(e.k, false);

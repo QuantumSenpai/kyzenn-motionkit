@@ -24,7 +24,7 @@ struct Request {
       "retry": "id", "reveal": "id folder", "clear": "", "profile": "name cache",
       "review": "id decision category from to", "export": "name", "forget": "",
       "queue":
-        "task ids url rights format resolution fps bitrate quality rate channels from to name folder samples",
+        "task ids url rights format resolution fps bitrate quality rate channels from to name folder samples roles",
     ]
     guard let keys = schema[op], Set(f.keys).isSubset(of: keys.split(separator: " ").map(String.init)) else {
       throw Problem("Unsupported operation or parameter")
@@ -327,7 +327,7 @@ final class Engine {
     ]
   }
   func enqueue(_ f: Fields) throws {
-    guard let task = f["task"], ["Analyse", "Convert", "Proxy", "Copy", "Metadata", "Download"].contains(task)
+    guard let task = f["task"], ["Music", "Dialogue", "Analyse", "Convert", "Proxy", "Copy", "Metadata", "Download"].contains(task)
     else { throw Problem("Unsupported job") }
     var options = f
     options.removeValue(forKey: "ids")
@@ -343,6 +343,10 @@ final class Engine {
       options["url"] = url
     } else {
       try require(f["url"] == nil, "Local media only")
+    }
+    if ["Dialogue", "Music"].contains(task) {
+      try require(ids.count == 1 && Set(f.keys).isSubset(of: ["ids", "task", "roles"]), "Choose one aligned stem")
+      _ = try audioRoles(f)
     }
     if task == "Analyse" {
       try require(
@@ -390,6 +394,10 @@ final class Engine {
       } catch { failure = error.localizedDescription }
       lock.withLock {
         var finished = ledger.jobs[i]
+        if ["Dialogue", "Music"].contains(job.task) && finished.state == "Cancelling" {
+          failure = "Cancelled"
+          result = [:]
+        }
         finished.ms = Int(Date().timeIntervalSince(began) * 1000)
         finished.state = failure.isEmpty ? "Completed" : finished.state == "Cancelling" ? "Cancelled" : "Failed"
         finished.detail = failure
@@ -437,7 +445,7 @@ final class Engine {
       kill(getpgid(pid) == pid ? -pid : pid, signal)
     }
   }
-  func run(_ tool: String, _ args: [String], timeout: Double = 40, report: ((String) throws -> Void)? = nil) throws
+  func run(_ tool: String, _ args: [String], timeout: Double = 40, stream: ((Data) throws -> Void)? = nil, report: ((String) throws -> Void)? = nil) throws
     -> Data
   {
     guard let path = tools.paths[tool] else { throw Problem("Missing " + tool + ". Check Tools and rediscover") }
@@ -448,7 +456,7 @@ final class Engine {
     p.environment = tools.env
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = pipe
-    p.standardError = pipe
+    p.standardError = stream == nil ? pipe : FileHandle.nullDevice
     p.qualityOfService = .utility
     try lock.withLock {
       try progress(0, tool)
@@ -460,8 +468,9 @@ final class Engine {
     var data = Data()
     do {
       while true {
-        let block = pipe.fileHandleForReading.availableData
+        let block = autoreleasepool { pipe.fileHandleForReading.availableData }
         if block.isEmpty { break }
+        if let stream { try stream(block); continue }
         data.append(block)
         if let report {
           while let e = data.firstIndex(of: 10) {

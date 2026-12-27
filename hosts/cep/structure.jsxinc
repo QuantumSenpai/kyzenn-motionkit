@@ -1,0 +1,240 @@
+var compositions=[];
+function structureTask(c,raw){
+  var f=raw.split('|'),op=f[0],frames=Number(f[1]),layers=c.selectedLayers.slice(0),n=layers.length,i,
+    start=c.duration,end=0,top,roots=[],ids={},common,x=0,y=0;
+  check((f.length===2 || (op==='shape' && f.length===3)) && /^(selection|center|adjust|cursor|move|leave|restore|camera|remove|shape)$/.test(op) &&
+    f[1] && frames>=0 && frames<=3600 && frames%1===0 && n<=64,'Invalid layer request');
+  if(op==='camera'){
+    check(c.time>=0 && c.time<c.duration,'Move the playhead into the composition');
+    return function(){
+      var cam=c.layers.addCamera('MK · Camera',[c.width/2,c.height/2]);
+      cam.inPoint=c.time;cam.outPoint=c.duration;
+      if(n){
+        layers.sort(function(a,b){return a.index-b.index;});
+        cam.moveBefore(layers[0]);
+      }
+      check(Math.abs(cam.inPoint-c.time)<.00001,'Camera timing mismatch');
+      return 'MK · Camera created';
+    };
+  }
+  if(op==='remove'){
+    check(n,'Select layers with MotionKit animations');
+    for(i=0;i<n;i++)check(!layers[i].locked,'Unlock layers before removing');
+    return function(){
+      var removed=0,k,fx,textProps,anims;
+      for(i=0;i<n;i++){
+        fx=layers[i].property('ADBE Effect Parade');
+        if(fx)for(k=fx.numProperties;k>=1;k--)if(String(fx.property(k).name).indexOf('MK · ')===0){fx.property(k).remove();removed++;}
+        textProps=layers[i].property('ADBE Text Properties');
+        anims=textProps && textProps.property('ADBE Text Animators');
+        if(anims)for(k=anims.numProperties;k>=1;k--)if(String(anims.property(k).name).indexOf('MK · ')===0){anims.property(k).remove();removed++;}
+      }
+      return removed ? 'Removed '+removed+' MotionKit animations' : 'No MotionKit effects or animators found';
+    };
+  }
+  if(op==='shape'){
+    var kind=f[2];
+    check(/^(circle|ring|burst|arrow|swipe|curved|line|slash|bracket|rect|frame|diamond|highlight|callout)$/.test(kind),'Unknown shape preset');
+    var dur=Math.max(1,frames||16)*c.frameDuration,t0=c.time;
+    check(t0>=0 && t0+dur<=c.duration+.000001,'Insufficient time at playhead');
+    return function(){
+      var sh=c.layers.addShape(),root=sh.property('ADBE Root Vectors Group'),grp=root.addProperty('ADBE Vector Group'),
+        vecs=grp.property('ADBE Vectors Group'),trim,endP,stroke,item;
+      sh.name='MK · '+kind;
+      sh.inPoint=t0;sh.outPoint=Math.min(c.duration,t0+Math.max(dur*4,2));
+      function ellipse(w,h){
+        item=vecs.addProperty('ADBE Vector Shape - Ellipse');
+        item.property('ADBE Vector Ellipse Size').setValue([w,h]);
+      }
+      function rect(w,h){
+        item=vecs.addProperty('ADBE Vector Shape - Rect');
+        item.property('ADBE Vector Rect Size').setValue([w,h]);
+      }
+      function line(points,curved){
+        var path=new Shape();
+        path.vertices=points;
+        path.closed=false;
+        if(curved){
+          path.outTangents=[[32,-108],[0,0]];
+          path.inTangents=[[0,0],[-80,-60]];
+        }
+        vecs.addProperty('ADBE Vector Shape - Group').property('ADBE Vector Shape').setValue(path);
+      }
+      var m,dx,dy;
+      if(kind==='circle'){ellipse(192,192);ellipse(256,256);}
+      else if(kind==='ring'){
+        ellipse(304,120);ellipse(112,112);
+        grp.property('ADBE Vector Transform Group').property('ADBE Vector Rotation').setValue(-14);
+      }else if(kind==='burst'){
+        for(m=0;m<8;m++){
+          dx=Math.cos(m*Math.PI/4);dy=Math.sin(m*Math.PI/4);
+          line([[56*dx,56*dy],[120*dx,120*dy]]);
+        }
+      }else if(kind==='swipe'){
+        for(m=-110;m<=110;m+=110)line([[m-36,-48],[m+36,0],[m-36,48]]);
+      }else if(kind==='curved'){
+        line([[-140,60],[120,0]],true);line([[76,-36],[120,0],[64,18]]);
+      }else if(kind==='arrow'){
+        line([[-140,0],[120,0]]);line([[76,-34],[120,0],[76,34]]);
+      }else if(kind==='bracket'){
+        line([[-90,-60],[-150,-60],[-150,60],[-90,60]]);
+        line([[90,-60],[150,-60],[150,60],[90,60]]);
+      }else if(kind==='slash')line([[-110,70],[110,-70]]);
+      else if(kind==='line')line([[-160,0],[160,0]]);
+      else if(kind==='diamond'){
+        rect(160,160);
+        grp.property('ADBE Vector Transform Group').property('ADBE Vector Rotation').setValue(45);
+      }else if(kind==='highlight'){rect(368,184);ellipse(64,64);}
+      else if(kind==='callout'){rect(300,96);line([[-80,48],[-150,112],[-210,112]]);}
+      else {rect(260,160);if(kind==='frame')rect(212,112);}
+      stroke=vecs.addProperty('ADBE Vector Graphic - Stroke');
+      stroke.property('ADBE Vector Stroke Color').setValue([1,1,1,1]);
+      stroke.property('ADBE Vector Stroke Width').setValue(6);
+      trim=vecs.addProperty('ADBE Vector Filter - Trim');
+      endP=trim.property('ADBE Vector Trim End');
+      endP.setValueAtTime(t0,0);
+      endP.setValueAtTime(t0+dur,100);
+      check(endP.numKeys===2 && Math.abs(endP.keyTime(2)-t0-dur)<.00001 && endP.keyValue(2)===100,'Shape keyframes missing');
+      if(n){layers.sort(function(a,b){return a.index-b.index;});sh.moveBefore(layers[0]);}
+      return 'MK · '+kind+' created at playhead';
+    };
+  }
+  var adjust=op==='adjust'||op==='cursor',controller=op==='selection'||op==='center';
+  check(n || adjust,'Select layers');
+  layers.sort(function(a,b){return a.index-b.index;});
+  top=layers[0];
+  if(n){start=top.inPoint;end=top.outPoint;}
+  for(i=0;i<n;i++){
+    var l=layers[i];
+    check(!l.locked && l instanceof AVLayer && !l.threeDLayer && !l.hasTrackMatte && !l.isTrackMatte,'Use unlocked 2D layers without track mattes');
+    ids[l.id]=true;start=Math.min(start,l.inPoint);end=Math.max(end,l.outPoint);
+  }
+  if(controller || adjust){
+    if(!n){start=0;end=c.duration;}
+    if(op==='cursor')start=c.time;
+    if(adjust && frames)end=start+frames*c.frameDuration;
+    check(end>start && end<=c.duration+.00001 && (op!=='cursor'||start>=0),'Check layer span');
+    if(controller)for(i=0;i<n;i++){
+      var parent=layers[i].parent,depth=0;
+      while(parent && !ids[parent.id]){check(++depth<128 && !parent.threeDLayer,'Check parenting chain');parent=parent.parent;}
+      if(parent)continue;
+      var root=layers[i],pos=prop(root,'Position').valueAtTime(c.time,false);
+      if(!roots.length)common=root.parent;
+      check(common===root.parent && (!common || op==='selection'),'Choose roots with one parent. Use Selection for parented layers');
+      roots.push(root);x+=pos[0];y+=pos[1];
+    }
+    check(adjust || roots.length,'No safe hierarchy roots');
+    return function(){
+      var control=adjust?c.layers.addSolid([1,1,1],'MK · Adjustment',c.width,c.height,c.pixelAspect,c.duration):c.layers.addNull(c.duration);
+      if(adjust)control.adjustmentLayer=true;
+      else {
+        control.name='MK · '+roots[0].name+(roots.length>1?' +'+(roots.length-1):'')+' · Control';
+        var pivot=op==='center'?[c.width/2,c.height/2]:[x/roots.length,y/roots.length];
+        // Identical anchor and position give an identity transform in the original parent space.
+        prop(control,'Anchor Point').setValue(pivot);
+        prop(control,'Position').setValue(pivot);
+        if(common)control.setParentWithJump(common);
+      }
+      control.inPoint=start;control.outPoint=end;
+      if(top)control.moveBefore(top);
+      check((!top || control.index+1===top.index) && Math.abs(control.inPoint-start)+Math.abs(control.outPoint-end)<.00001,'Layer range or order changed');
+      for(i=0;i<roots.length;i++){
+        roots[i].setParentWithJump(control);
+        check(roots[i].parent===control,'Parent readback failed');
+      }
+      return control.name+' · '+n+' selected';
+    };
+  }
+  check(c.numLayers<=256,'Stack too large for dependency check');
+  var indices=[],order=[],budget=12000;
+  function inspectGroup(group){
+    for(var j=1;j<=group.numProperties;j++){
+      var p=group.property(j);check(--budget>=0,'Dependency check budget exceeded');
+      if(p.propertyType!==PropertyType.PROPERTY)inspectGroup(p);
+      else check(!p.expressionEnabled && !(p.propertyValueType===PropertyValueType.LAYER_INDEX && (p.numKeys || p.value)),'Review expressions or layer references manually');
+    }
+  }
+  function plain(l){
+    check(l instanceof AVLayer && !l.threeDLayer && !l.adjustmentLayer && !l.hasTrackMatte && !l.isTrackMatte &&
+      !l.timeRemapEnabled && !l.collapseTransformation && !l.solo && !l.guideLayer && !l.preserveTransparency &&
+      l.stretch===100 && l.blendingMode===BlendingMode.NORMAL && !l.parent && !l.motionBlur &&
+      !l.property('ADBE Effect Parade').numProperties && !l.property('ADBE Layer Styles').active,'Use independent 2D layers without effects, parenting, mattes or retiming');
+    inspectGroup(l);
+    inspectGroup(l.property('ADBE Transform Group'));
+  }
+  function stamp(l){return [l.id,l.source.id,l.startTime,l.inPoint,l.outPoint,l.enabled,l.audioEnabled];}
+  function signature(w,child){
+    plain(w);
+    check(!w.locked && child.numLayers<=64 && !w.property('ADBE Mask Parade').numProperties,'Wrapper changed');
+    check(child.numLayers>0 && !w.timeRemapEnabled && !w.property('ADBE Marker').numKeys,'Wrapper markers or timing changed');
+    var data=[c.id,c.width,c.height,c.duration,c.frameDuration,c.pixelAspect,stamp(w),child.width,child.height,child.duration,child.frameDuration,child.pixelAspect,child.displayStartTime];
+    var trans=w.property('ADBE Transform Group');
+    for(var m=1;m<=trans.numProperties;m++){
+      var p=trans.property(m);
+      check(!p.numKeys,'Wrapper animation is protected');
+      if(p.propertyValueType!==PropertyValueType.NO_VALUE)data.push(p.value);
+    }
+    for(m=1;m<=child.numLayers;m++){
+      var src=child.layer(m);plain(src);
+      check(src.source instanceof FootageItem && !src.locked,'Nested or locked content');
+      data.push(stamp(src));
+    }
+    return json(data);
+  }
+  for(i=1;i<=c.numLayers;i++){
+    var other=c.layer(i);
+    check(!other.parent || (!ids[other.id] && !ids[other.parent.id]),'Parenting crosses the selection');
+    if(!ids[other.id])inspectGroup(other);
+  }
+  if(op==='restore'){
+    var child=top.source,receipt;
+    check(n===1 && child instanceof CompItem,'Select one MotionKit precomposition');
+    for(i=compositions.length-1;i>=0;i--)if(compositions[i].project===project && compositions[i].id===top.id){receipt=compositions[i];break;}
+    check(receipt && receipt.signature===signature(top,child),'Only unchanged Move All wrappers from this session can be restored');
+    return function(){
+      var offset=top.startTime;
+      for(var m=1;m<=child.numLayers;m++){
+        var source=child.layer(m);
+        source.copyToComp(c);
+        var copy=c.layer(1);
+        copy.startTime=source.startTime+offset;
+        copy.moveBefore(top);
+        check(copy.source===source.source && copy.index+1===top.index &&
+          Math.abs(copy.startTime-(source.startTime+offset))+Math.abs(copy.inPoint-(source.inPoint+offset))+Math.abs(copy.outPoint-(source.outPoint+offset))<.0001,'Restore readback failed');
+      }
+      top.remove();
+      return 'Restored '+child.numLayers+' layers · source retained';
+    };
+  }
+  check(op!=='leave' || n===1,'Leave Attributes requires one footage layer');
+  check(op!=='move' || end>start,'Check layer span');
+  var times=[];
+  for(i=0;i<n;i++){
+    l=layers[i];plain(l);
+    check(l.index===top.index+i && l.source instanceof FootageItem && !l.source.footageMissing,'Select adjacent available footage layers');
+    indices.push(l.index);order.push(l.source.id);times.push([l.startTime,l.inPoint,l.outPoint]);
+  }
+  var index=top.index,title='MK · '+top.name+' · '+top.id;
+  return function(){
+    var src=c.layers.precompose(indices,title,op==='move'),w=c.layer(index);
+    check(w.source===src && src.numLayers===n,'Precomposition mismatch');
+    for(i=0;i<n;i++)check(src.layer(i+1).source.id===order[i],'Layer order mismatch');
+    if(op==='move'){
+      // Move All creates a full-comp precomp; shift children to 0 and trim wrapper to [start, end].
+      var dur=Math.max(c.frameDuration,Math.ceil((end-start)/c.frameDuration-.0001)*c.frameDuration);
+      for(i=0;i<n;i++){
+        var sub=src.layer(i+1),t=times[i];
+        sub.startTime=t[0]-start;
+        check(Math.abs(sub.inPoint-(t[1]-start))+Math.abs(sub.outPoint-(t[2]-start))<.001,'Child timing mismatch');
+      }
+      src.duration=dur;
+      w.startTime=start;
+      w.inPoint=start;
+      w.outPoint=end;
+      check(Math.abs(w.startTime-start)+Math.abs(w.inPoint-start)+Math.abs(w.outPoint-end)<.001 && src.duration+.001>=end-start,'Precomp timing mismatch');
+      compositions.push({project:project,id:w.id,signature:signature(w,src)});
+      if(compositions.length>64)compositions.shift();
+    }
+    return title+(op==='move'?' · Move All':' · Leave Attributes');
+  };
+}

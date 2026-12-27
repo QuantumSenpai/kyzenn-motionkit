@@ -1,3 +1,4 @@
+import { markerPlan } from '../../src/markers.ts'
 import { random } from '../../src/math.ts'
 import { byId, named, validate } from '../../src/core.ts'
 import { capability } from '../../src/capabilities.ts'
@@ -66,15 +67,22 @@ export async function inspect(api: Native) {
       lines.push(item.name + ' · ' + start.seconds.toFixed(3) + '–' + end.seconds.toFixed(3) + ' s')
       try {
         const media = api.ClipProjectItem.cast(item)
-        lines.push(
-          (await media.isOffline()) ? 'Offline' : (await media.getMediaFilePath()).split('/').pop(),
-        )
+        lines.push((await media.isOffline()) ? 'Offline' : (await media.getMediaFilePath()).split('/').pop())
       } catch {
         lines.push('No file metadata')
       }
     }
   }
-  return { project, sequence, playhead, stills, signature: JSON.stringify(ids), lines }
+  return {
+    project,
+    sequence,
+    sequenceId: sequence?.guid.toString(),
+    ticks: playhead?.ticks,
+    playhead,
+    stills,
+    signature: JSON.stringify(ids),
+    lines,
+  }
 }
 type Session = NonNullable<Awaited<ReturnType<typeof inspect>>>
 export async function sameProject(api: Native, s: Session) {
@@ -83,20 +91,43 @@ export async function sameProject(api: Native, s: Session) {
     'Active project changed. Refresh',
   )
 }
+async function samePosition(api: Native, s: Session) {
+  await sameProject(api, s)
+  const active = await s.project.getActiveSequence()
+  ensure(active && active.guid.toString() === s.sequenceId, 'Active sequence changed. Refresh')
+  ensure(
+    s.playhead?.ticks === s.ticks &&
+      typeof s.ticks === 'string' &&
+      /^\d+$/.test(s.ticks) &&
+      (await active.getPlayerPosition()).ticks === s.ticks,
+    'Playhead changed. Refresh',
+  )
+}
 export async function addMarker(api: Native, s: Session) {
   const markers = await api.Markers.getMarkers(s.sequence)
-  const before = markers.getMarkers().length
-  await sameProject(api, s)
+  const atTick = (m: Native) => m.getStart().ticks === s.ticks
+  await samePosition(api, s)
+  const before = markers.getMarkers()
+  ensure(before.length <= 10000, 'Too many markers to verify')
+  ensure(!before.some(atTick), 'Marker already at playhead. Refresh')
+  const count = before.length
   transaction(s.project, 'Marker', () => [
     markers.createAddMarkerAction(
       'MotionKit',
       api.Marker.MARKER_TYPE_COMMENT,
       s.playhead,
       api.TickTime.TIME_ZERO,
+      '',
     ),
   ])
-  ensure(markers.getMarkers().length === before + 1, 'Marker count unconfirmed. Check the sequence')
+  const after = markers.getMarkers()
+  const added = after.filter(atTick)
+  ensure(
+    after.length === count + 1 && added.length === 1 && added[0].getName() === 'MotionKit',
+    'Marker unconfirmed. Inspect sequence and Undo before refreshing',
+  )
 }
+
 export async function createBin(api: Native, s: Session) {
   const root = await s.project.getRootItem()
   await sameProject(api, s)
@@ -270,4 +301,77 @@ export async function importVerified(api: Native, s: Session, paths: string[], f
     'Import unconfirmed. Check paths before retrying',
   )
   return 'Confirmed · ' + files.length + ' imported'
+}
+
+// No panel route. Only remove a marker if every recorded field still matches.
+export async function beatMarkers(
+  api: Native,
+  s: Session,
+  ticks: string[],
+  run: string,
+  remove?: Map<string, string>,
+) {
+  const receipt = new Map<string, string>()
+  if (!ticks.length) return receipt
+  const end = await s.sequence.getEndTime()
+  ensure(
+    typeof end.ticks === 'string' &&
+      ticks.every((t) => t.length < end.ticks.length || (t.length === end.ticks.length && t < end.ticks)),
+    'Beat outside sequence',
+  )
+  const markers = await api.Markers.getMarkers(s.sequence)
+  const fingerprint = (m: Native) =>
+    JSON.stringify([m.getName(), m.getComments(), m.getDuration().ticks, m.getColorIndex(), m.getType()])
+  await samePosition(api, s)
+  const before: Native[] = markers.getMarkers()
+  ensure(before.length <= 10000, 'Too many markers to verify')
+  const at = (m: Native) => m.getStart().ticks
+  const { add, owner, label } = markerPlan(ticks, before.map(at), run)
+  const targets = new Set(ticks)
+  const deleting = remove
+    ? before.filter(
+        (m) =>
+          targets.has(at(m)) &&
+          m.getComments() === owner &&
+          m.getName() === label &&
+          remove.get(at(m)) === fingerprint(m),
+      )
+    : []
+  if (remove ? !deleting.length : !add.length) return receipt
+  const removedTicks = deleting.map(at)
+  ensure(
+    deleting.length <= 128 && removedTicks.every((t) => before.filter((m) => at(m) === t).length === 1),
+    'Ambiguous marker removal or too many markers',
+  )
+  const expected = before.length + (remove ? -deleting.length : add.length)
+  transaction(s.project, 'Beats', () =>
+    remove
+      ? deleting.map((m) => markers.createRemoveMarkerAction(m))
+      : add.map((t) =>
+          markers.createAddMarkerAction(
+            label,
+            api.Marker.MARKER_TYPE_COMMENT,
+            api.TickTime.createWithTicks(t),
+            api.TickTime.TIME_ZERO,
+            owner,
+          ),
+        ),
+  )
+  const after: Native[] = markers.getMarkers()
+  ensure(after.length === expected, 'Marker count changed. Inspect and Undo')
+  if (remove)
+    ensure(
+      removedTicks.every((t) => !after.some((m) => at(m) === t)),
+      'Check marker removal and Undo',
+    )
+  else
+    for (const t of add) {
+      const found = after.filter((m) => at(m) === t)
+      ensure(
+        found.length === 1 && found[0].getName() === label && found[0].getComments() === owner,
+        'Check beat markers and Undo',
+      )
+      receipt.set(t, fingerprint(found[0]))
+    }
+  return receipt
 }

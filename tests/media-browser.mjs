@@ -1,6 +1,7 @@
+import {pathToFileURL} from 'node:url'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
-export async function testDock(session) {
+export async function testDock(session,makeAudio) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   const page = await browser.newPage({ viewport: { width: 360, height: 760 } }),
     errors = []
@@ -10,12 +11,8 @@ export async function testDock(session) {
     const btn = (name) => page.getByRole('button', { name, exact: true }).first()
     const tab = (n) => page.locator('.mediaTabs').getByRole('button', { name: n, exact: true }).click()
     const open = async (n) => {
-      const b = page.locator('nav .nav' + n)
-      if (await b.isVisible()) await b.click()
-      else {
-        await btn('All sections').click()
-        await page.locator('dialog').getByRole('button', { name: n, exact: true }).click()
-      }
+      await page.locator('button[aria-label="Settings"]').click()
+      await page.locator('.mk-settings-studios').getByRole('button',{name:n,exact:true}).click()
     }
     const overflow = async () =>
       assert.deepEqual(
@@ -106,8 +103,31 @@ export async function testDock(session) {
       .waitFor()
     assert.deepEqual(errors, [])
     console.log('PASS conversion, collision, retry and verified proxy controls')
+    await page.addInitScript(audioPath=>{
+      window.markerRequests=[]
+      window.__adobe_cep__={getHostEnvironment:()=>'{"appId":"AEFT","appVersion":"26.5.0"}',evalScript:(script,reply)=>{
+        const [id,command,,data]=script.split('"')[1].split('|').map(decodeURIComponent)
+        if(command==='beats')window.markerRequests.push(data)
+        reply(JSON.stringify({id,command,status:'ok',summary:'Fixture',context:{token:'audio',name:'Test',version:'26.5.0',
+          audioPath,selection:{layers:1,keys:0,clips:0},comp:{name:'Test',width:640,height:360,duration:5,fps:24}}}))
+      }}
+    },makeAudio())
+    await page.goto(pathToFileURL('dist/cep-owner/index.html').href)
+    await open('Media')
+    await page.getByLabel('Session key').fill(session)
+    await btn('Connect companion').click()
+    await page.locator('.mediaTabs').waitFor()
+    await page.locator('.mk-tab:first-child').click()
+    if(await page.locator('.mk-drawer-toggle').isVisible())await btn('Toggle preset folders').click()
+    await page.locator('[data-folder-id="audio/beats"]').click()
+    await page.locator('.mk-card[data-preset="beat:detect"]').click()
+    await page.waitForFunction(()=>window.markerRequests.length===1)
+    const samples=await page.evaluate(()=>window.markerRequests[0].split('|').at(-1).split(',').map(Number))
+    assert.deepEqual(samples,[0,8000,16000,24000,32000,40000,48000,56000])
+    assert.deepEqual(errors,[])
+    console.log('PASS selected audio fixture → real companion → eight timed samples in one synthetic CEP request')
   } catch (e) {
-    console.error((await page.locator('main').innerText()).slice(0, 700), errors)
+    console.error((await page.locator('main').innerText({timeout:500}).catch(()=>'' )).slice(0, 700), errors)
     throw e
   } finally {
     await browser.close()

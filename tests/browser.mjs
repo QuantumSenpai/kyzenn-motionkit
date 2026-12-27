@@ -20,20 +20,16 @@ const $ = (s) => page.locator(s).first(),
   label = (s) => $('[aria-label="' + s + '"]'),
   click = (s) => page.getByRole('button', { name: s, exact: true }).first().click()
 const tab = async (s) => {
-  const b = $('nav .nav' + s)
-  if (await b.isVisible()) await b.click()
-  else if (s === 'Settings') await $('header [title=Settings]').click()
-  else {
-    await click('All sections')
-    await $('dialog button:text("' + s + '")').click()
-  }
+  if (s === 'Main' || s === 'Graph') return page.getByRole('tab',{name:s === 'Main'?'Browse':s}).click()
+  if (await label('Settings').getAttribute('aria-pressed') !== 'true') await click('Settings')
+  if (s !== 'Settings') await page.locator('.mk-settings-studios').getByRole('button',{name:({Curves:'Motion',Text:'Typography'})[s]||s,exact:true}).click()
 }
 const select = (name, v) => label(name).selectOption(v)
 async function fits(name) {
   const bad = await page.evaluate(() =>
     Array.from(
       document.querySelectorAll(
-        'body,main,nav,header,footer,.dialog,section,.wrap,.row,.fields,.split,.quick,.segments',
+        'body,main,.mk-tabbar,header,footer,.dialog,section,.wrap,.row,.fields,.split,.quick,.segments',
       ),
     )
       .filter((e) => e.scrollWidth > e.clientWidth + 2)
@@ -44,11 +40,11 @@ async function fits(name) {
 const ok = (n) => console.log('PASS', n)
 try {
   await page.goto('http://127.0.0.1:5173/')
-  await $('nav').waitFor()
+  await $('.mk-tabbar').waitFor()
   for (const height of [360, 900])
     for (const width of [240, 280, 320, 360, 420, 560, 800, 1200]) {
       await page.setViewportSize({ width, height })
-      for (const t of ['Home', 'Motion', 'Reels', 'Typography', 'Media', 'Library', 'Doctor', 'Settings']) {
+      for (const t of ['Main','Curves','Effects','Text','Color','Library','Settings','Workspace','Design','Reels','Media','Doctor']) {
         await tab(t)
         await fits(width + 'x' + height + ' ' + t)
         if (t === 'Media' || t === 'Library')
@@ -64,13 +60,15 @@ try {
       }
     }
   console.log('layout', JSON.stringify(overflow.slice(0, 5)))
-  ok('128 navigation and layout probes')
+  ok('192 navigation and layout probes')
   await page.setViewportSize({ width: 360, height: 760 })
-  await tab('Home')
+  await tab('Main')
+  await tab('Workspace')
   await click('Customize actions')
   await label('Group name').fill('My tools')
   await click('Action group')
   await page.reload()
+  await tab('Workspace')
   await page.getByText('My tools', { exact: true }).waitFor()
   await tab('Settings')
   await click('Eco')
@@ -79,16 +77,53 @@ try {
   assert.equal(await $('button:text("Eco")').getAttribute('aria-pressed'), 'true')
   await click('Balanced')
   await click('Pr')
-  await tab('Motion')
+  await tab('Graph')
   assert.ok(await $('footer .primary').isDisabled())
   await tab('Settings')
   await click('AE')
   ok('workspace persistence and host gate')
+  await tab('Effects')
+  await page.setViewportSize({width:800,height:490})
+  await page.locator('.fxTabs').getByRole('button',{name:'Transitions',exact:true}).click()
+  await click('Cut blur')
+  await page.getByText('Recipe settings',{exact:true}).click()
+  assert.match(await $('main').innerText(),/Outgoing · A/)
+  assert.equal(await $('.fxApply .primary').isDisabled(),true)
+  await page.setViewportSize({width:800,height:490})
+
+  await select('Provider mode','Require chosen')
+  assert.match(await $('main').innerText(),/No verified third-party/)
+  await select('Provider mode','Prefer installed')
+  assert.match(await $('main').innerText(),/Fallback/)
+  await click('Pin treatment')
+  await tab('Library')
+  await click('Cut blur')
+  assert.equal(await label('Provider mode').inputValue(),'Prefer installed')
+  await tab('Curves')
+  await select('Motion tool','Precompose')
+  await select('Pre-compose mode','Grouped trim')
+  assert.match(await $('main').innerText(),/Wrapper|A · Trim/)
+  assert.match(await $('main').innerText(),/source offset -7/)
+  assert.ok(await $('.mk-secondary-bar .primary').isDisabled())
+  await select('Pre-compose mode','Expand eligibility')
+  assert.match(await $('main').innerText(),/no verified wrapper provenance/)
+  await select('Motion tool','Curve editor')
+  await select('Selected key sides','Incoming')
+  assert.ok(await $('.mk-secondary-bar .primary').isDisabled())
+  await select('Selected key sides','Both')
+  await page.setViewportSize({width:240,height:360})
+  await page.evaluate(()=>document.querySelector('main').scrollTo(0,0))
+
+  await page.setViewportSize({width:360,height:760})
+  await tab('Main')
+  ok('treatment recall, provider fallback, planning gates and negative source offset')
+
   await page.keyboard.press('Meta+k')
   await label('Find command').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Find command')
   await page.keyboard.type('crved')
   await page.keyboard.press('Enter')
+  assert.equal(await label('Motion tool').inputValue(), 'Curve editor')
   await $('.handle').waitFor()
   const handle = await $('.handle').boundingBox()
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
@@ -118,14 +153,16 @@ try {
   await select('Motion tool', 'Layer stagger')
   await label('Duration').fill('2')
   await tab('Reels')
-  await tab('Motion')
+  await tab('Main')
+  await tab('Workspace')
+  await click('Layer stagger')
   assert.equal(await label('Duration').inputValue(), '2')
-  await click('Figma')
+  await tab('Design')
   for (const n of figma) {
     await select('Figma preset', n)
     await $('.board').waitFor()
   }
-  await tab('Typography')
+  await tab('Text')
   for (const n of types) {
     await select('Text preset', n)
     await $('.textstage').waitFor()
@@ -135,6 +172,19 @@ try {
     assert.equal(await $('textarea').inputValue(), text)
     assert.ok((await $('.textstage').textContent()).includes(text))
   }
+  const draft = $('textarea')
+  await draft.focus()
+  await page.keyboard.press('Control+k')
+  assert.equal(await page.locator('dialog').count(), 0)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 240, height: 360 })
+  assert.ok(await draft.evaluate(el => el === document.activeElement))
+  assert.equal(await draft.inputValue(), 'हिन्दी')
+  await page.setViewportSize({ width: 360, height: 760 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await $('header button').first().focus()
+  await $('header button').first().dispatchEvent('keydown', { key: 'k', ctrlKey: true, isComposing: true })
+  assert.equal(await page.locator('dialog').count(), 0)
   ok('20 Figma, 16 text previews, three scripts')
   await tab('Reels')
   for (const n of reels) {
@@ -182,7 +232,7 @@ try {
     delete document.hidden
   })
   const previous = await label('Scrub').inputValue()
-  await tab('Home')
+  await tab('Main')
   await tab('Reels')
   assert.equal(await label('Scrub').inputValue(), previous)
   ok('16 reel styles, ratios, batch removal, local thumbnail and playback')
@@ -205,7 +255,8 @@ try {
   await tab('Doctor')
   await select('Severity', 'Error')
   assert.equal(await page.locator('main section').count(), 6)
-  await click('Workflow')
+  await tab('Settings')
+  await click('Workflows')
   await click('Preview execution order')
   await $('dialog .mix').waitFor()
   await click('Duplicate')
@@ -234,14 +285,22 @@ try {
     mimeType: 'application/json',
     buffer: Buffer.from('{"js":"no"}'),
   })
-  await page.waitForFunction(() => document.querySelector('footer').innerText.includes('rejected'))
+  await page.waitForFunction(() => document.querySelector('main [role=status]')?.innerText.includes('rejected'))
   ok('diagnostics, workflow, empty library, invalid import')
   await page.goto(pathToFileURL('dist/cep/index.html').href)
-  await $('nav').waitFor()
+  await $('.mk-tabbar').waitFor()
+  async function captureMain(state) {
+    for (const [width,height] of [[280,360],[1200,560]]) {
+      await page.setViewportSize({width,height})
+      await page.screenshot({path:'/tmp/motionkit-r2-main-'+state+'-'+width+'.png'})
+    }
+  }
+  await captureMain('disconnected')
   await tab('Reels')
   await $('.shot img').waitFor()
+  await $('.shot img').evaluate(el => el.decode())
   assert.ok(await $('.shot img').evaluate((el) => el.complete && el.naturalWidth > 0))
-  assert.match(await $('main [role=status]').textContent(), /Host unavailable/)
+  assert.match(await $('.mk-conn-pill').textContent(), /Host unavailable/)
   assert.equal(await page.getByRole('button', { name: 'Apply', exact: true }).isDisabled(), true)
   assert.doesNotMatch(await $('body').innerText(), /Apply demo|Demo 160/)
   ok('CEP file URL assets')
@@ -251,6 +310,10 @@ try {
       evalScript: (source, callback) => {
         const [id, command] = source.split('"')[1].split('|')
         window.lastRequest = command
+        if (window.holdInspection && command==='inspect') {
+          window.replyToInspection = callback
+          return
+        }
         callback(
           JSON.stringify({
             id,
@@ -270,10 +333,35 @@ try {
     }
   })
   await page.reload()
+  await page.getByText(/Connected · 1L · 0K/).waitFor()
+  await captureMain('connected')
+  await tab('Effects')
+  await click('Shakes')
+  assert.equal(await page.getByRole('button',{name:'Kick',exact:true}).getAttribute('aria-pressed'),'true')
+  await click('Squeeze Y')
+  assert.equal(await page.getByRole('button',{name:'Squeeze Y',exact:true}).getAttribute('aria-pressed'),'true')
+  await tab('Main')
+  await tab('Workspace')
   await page.getByRole('button', { name: 'Anchor point', exact: true }).first().click()
   await click('Apply')
   await page.waitForFunction(() => window.lastRequest === 'motion.anchor-point')
   assert.match(await $('main [role=status]').textContent(), /Synthetic reply/)
+  const refresh = page.getByRole('button',{name:'Refresh',exact:true})
+  await page.evaluate(()=>{window.holdInspection=true})
+  await refresh.focus()
+  await page.keyboard.press('Enter')
+  await page.getByText(/Initialising/).waitFor()
+  assert.equal(await $('.mk-secondary-bar .primary').isDisabled(),true)
+  await page.evaluate(()=>window.replyToInspection('MK_NAMESPACE'))
+  await page.getByText('Error · Selection unknown',{exact:true}).waitFor()
+  assert.equal(await refresh.evaluate(el=>el===document.activeElement),true)
+  await $('.mk-diag-bar').waitFor()
+  assert.match(await $('.mk-diag-bar').innerText(),/namespace missing/)
+  assert.doesNotMatch(await $('.mk-diag-bar').innerText(),/undo/i)
+  assert.equal(await $('.mk-secondary-bar .primary').isDisabled(),true)
+  await page.evaluate(()=>{window.holdInspection=false})
+  await refresh.click()
+  await page.getByText(/Connected · 1L · 0K/).waitFor()
   ok('CEP synthetic routing and preview isolation')
   const manifest = JSON.parse(await readFile('dist/uxp/manifest.json', 'utf8'))
   assert.equal(manifest.host.app, 'premierepro')

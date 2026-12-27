@@ -1,4 +1,6 @@
-import { request, running, accepted, type Session, type FileEntry } from '../../src/companion.ts'
+import { shortcuts } from './shortcuts.ts'
+import { reviewPanel } from './review.ts'
+import { audioJob, request, running, accepted, type Session, type FileEntry } from '../../src/companion.ts'
 import { capability } from '../../src/capabilities.ts'
 import { inspect, importVerified, createBin, importMedia, addMarker, assemble } from './premiere.ts'
 import { commands, named, reels } from '../../src/core.ts'
@@ -33,6 +35,7 @@ display()
 
 const el = (id: string) => document.getElementById(id)!
 const modes = ['Cuts', 'Rotate', 'Animate', 'Trim', 'Randomise']
+let mediaBusy=false
 let mode = 0,
   busy = false,
   signature = ''
@@ -42,6 +45,52 @@ try {
   api = require('premierepro')
 } catch {
   api = {}
+}
+const reviews=reviewPanel(uxp.storage?.localFileSystem,async()=>{
+  if(!signature||!api.Markers)return null
+  const s=await inspect(api)
+  if(!s?.sequence||s.signature!==signature)return null
+  const marks=(await api.Markers.getMarkers(s.sequence)).getMarkers()
+  if(marks.length>10000)throw Error('Too many markers to inspect')
+  return marks.map((m:Record<string,any>)=>String(m.getStart().ticks))
+})
+const routes:Record<string,string>={'Refresh selection':'refresh','New bin':'bin','Import picked files':'import','Comment at playhead':'marker','Stills to new sequence':'assemble','Reveal sequence details':'refresh'}
+const sections=['Reels','Media','Review','Commands']
+function section(name:string){
+  for(const id of sections){
+    el(id).style.display=name===id?'block':'none'
+    el('tab'+id).setAttribute('aria-pressed',String(name===id))
+  }
+}
+for(const id of sections){
+  const b=document.createElement('sp-button');b.id='tab'+id;b.textContent=id
+  b.addEventListener('click',()=>section(id));el('sections').appendChild(b)
+}
+section('Reels')
+let sequenceReady=false
+function commandsView(){
+  const available=reviews.targets()
+  if(signature)available.add('project')
+  if(sequenceReady&&signature)available.add('sequence')
+  if(signature&&!el('assemble').hasAttribute('disabled'))available.add('stills')
+  for(const [label,id] of Object.entries(routes))if(!el(id).hasAttribute('disabled'))available.add(label)
+  const query=(el('search') as HTMLInputElement).value||''
+  const box=el('commands');box.textContent=''
+  const results=shortcuts(query,available)
+  for(const cmd of results.slice(0,query?64:6)){
+    const b=document.createElement('sp-button')
+    b.textContent=cmd.label+(cmd.reason?' · '+cmd.reason:'')
+    if(!cmd.enabled)b.setAttribute('disabled','disabled')
+    else b.addEventListener('click',()=>routes[cmd.label]?void run(routes[cmd.label]):void reviews.act(cmd.label).then(commandsView))
+    box.appendChild(b)
+  }
+}
+el('search').addEventListener('input',commandsView)
+for(const [id,label] of Object.entries({loadWords:'Load timed words',lockWord:'Lock spelling',nextWord:'Next word',closeReview:'Close review'}))
+  el(id).addEventListener('click',()=>void reviews.act(label).then(commandsView))
+for(const label of ['Previous proposed cut','Next proposed cut','Keep','Shorten','Protect range','Undo review choice','Detect hits','Detect beats','Preview markers','Export decisions','Export caption file']){
+  const b=document.createElement('sp-button');b.textContent=label
+  b.addEventListener('click',()=>void reviews.act(label));el('reviewActions').appendChild(b)
 }
 function connection() {
   if (!api.Project || !uxp.host || !/premiere/i.test(uxp.host.name))
@@ -54,7 +103,7 @@ function enable(id: string, on: boolean) {
   else el(id).setAttribute('disabled', 'disabled')
 }
 async function run(action = 'refresh') {
-  if (busy) return
+  if (busy||mediaBusy) return
   busy = true
   const started = Date.now()
   el('context').textContent = ''
@@ -63,6 +112,7 @@ async function run(action = 'refresh') {
   buttons.forEach((id) => enable(id, false))
   status.textContent = action === 'refresh' ? 'Initialising' : 'Processing'
   try {
+    if(action==='refresh'){signature='';sequenceReady=false}
     const unavailable = connection()
     if (unavailable) {
       status.textContent = unavailable
@@ -88,6 +138,7 @@ async function run(action = 'refresh') {
       s = await inspect(api)
       if (!s) throw Error('Project closed. Check recent changes')
     }
+    sequenceReady=!!s.sequence
     signature = s.signature
     el('context').textContent = s.lines.join(' · ')
     status.textContent =
@@ -116,6 +167,7 @@ async function run(action = 'refresh') {
       ' · Inspect changes and undo if needed. Refresh before retrying.'
   } finally {
     busy = false
+    commandsView()
   }
 }
 for (const id of ['refresh', 'bin', 'marker', 'import', 'assemble'])
@@ -145,8 +197,7 @@ uxp.entrypoints.setup({
   },
 })
 
-let mediaBusy = false,
-  entries: FileEntry[] = [],
+let entries: FileEntry[] = [],
   selected = new Set<string>()
 const field = el('sessionKey') as HTMLInputElement
 function mediaButton(parent: HTMLElement, title: string, action: () => Promise<Session>) {
@@ -215,6 +266,11 @@ async function media(action: () => Promise<Session>) {
             resolution: task === 'Proxy' ? '720' : '0',
           }),
       )
+    for(const task of ['Dialogue','Music'] as const)mediaButton(controls,task,async()=>{
+      if(selected.size!==1)throw Error('Select one aligned stem')
+      const roles=(el('roles') as HTMLInputElement).value.split(',').map(v=>v.trim()) as ('dialogue'|'music')[]
+      return request('queue',audioJob(task,[...selected][0],roles))
+    })
     const importSet = async (paths: string[], folder = '') => {
       if (!signature) throw Error('Refresh Premiere first')
       const s = await inspect(api)
@@ -249,6 +305,11 @@ async function media(action: () => Promise<Session>) {
         ' ' +
         (job.result.reason || '')
       list.appendChild(row)
+      if(job.state==='Completed'&&['Music','Dialogue'].includes(job.task)){
+        const b=document.createElement('sp-button');b.textContent='Review '+job.name
+        b.addEventListener('click',()=>{try{reviews.open(job);section('Review');commandsView()}catch(e){el('reviewStatus').textContent=String(e)}})
+        list.appendChild(b)
+      }
       if (running(job)) mediaButton(list, 'Cancel', () => request('cancel', { id: job.id }))
       else if (['Cancelled', 'Interrupted', 'Failed'].includes(job.state))
         mediaButton(list, 'Retry', () => request('retry', { id: job.id }))

@@ -19,12 +19,13 @@ export type Connection =
   | 'Invalid selection'
   | 'Processing'
   | 'Error'
+import { aeVersion, candidate } from './ae-version.ts'
 export function detect(cep?: CEP, packaged = false) {
   if (!cep) return packaged ? 'Host unavailable' : 'Preview'
   try {
     const env = JSON.parse(cep.getHostEnvironment())
     if (env.appId !== 'AEFT' || typeof cep.evalScript !== 'function') return 'Host unavailable'
-    return /^26\.(?:[5-9])(?:\.|$)/.test(env.appVersion) ? 'Connected' : 'Unsupported version'
+    return !aeVersion(env.appVersion).reason ? 'Connected' : 'Unsupported version'
   } catch {
     return 'Disconnected'
   }
@@ -35,8 +36,10 @@ export type Output = {
   quality: string
   photos: number[][]
   units: string[][]
+  placement?: number
 }
-type Snapshot = ProjectContext & { token: string; version: string; curve?: number[]; time?: number }
+type Span = {id:number; name:string; index:number; start:number; end:number; offset:number; protectedLayer:boolean}
+type Snapshot = ProjectContext & { token: string; version: string; curve?: number[]; time?: number; audioPath?: string; spans?: Span[]; effects?: {matchName:string;version:string;displayName?:string}[] }
 const empty = (): Snapshot => ({
   name: '',
   version: '',
@@ -57,9 +60,14 @@ export class AfterEffects implements HostAdapter {
   capabilities = { host: 'AE' as const, preview: false, projectWrites: true, undo: true, media: false }
   context = empty()
   state: Connection = 'Initialising'
+  environment = aeVersion('')
+  runtime = aeVersion('')
+  build = ''
   busy = false
   cancel = false
   message = ''
+  lastSyncAt = 0
+  private syncPromise: Promise<boolean> | null = null
   readonly cep: CEP | undefined
   readonly draw: () => void
   constructor(cep: CEP | undefined, draw: () => void) {
@@ -76,17 +84,73 @@ export class AfterEffects implements HostAdapter {
       message: p.validation.errors.join(' · ') || 'Review before applying',
     }
   }
-  async service(op: 'import' | 'marker' | 'doctor' | 'bin', value = '') {
+  private syncState() {
+    this.state = !this.context.name
+      ? 'No active project'
+      : !this.context.comp
+        ? 'No active composition'
+        : this.context.issue
+          ? 'Invalid selection'
+          : 'Connected'
+  }
+  async sync(maxAgeMs = 0): Promise<boolean> {
+    if (!this.cep) return false
+    if (this.syncPromise) return this.syncPromise
+    if (this.busy) return false
+    if (maxAgeMs > 0 && this.context.token && performance.now() - this.lastSyncAt < maxAgeMs)
+      return true
+    const status = detect(this.cep, true)
+    try { this.environment = aeVersion(JSON.parse(this.cep.getHostEnvironment()).appVersion) }
+    catch { this.environment = aeVersion('') }
+    if (status !== 'Connected') return false
+    this.busy = true
+    const task = (async () => {
+      try {
+        await this.send()
+        this.syncState()
+        this.message = this.context.issue || ''
+        return true
+      } catch (e) {
+        this.context = empty()
+        const message = e instanceof Error ? e.message : String(e)
+        this.state = message.startsWith('Unsupported After Effects version')
+          ? 'Unsupported version'
+          : /permission|denied/i.test(message)
+            ? 'Missing permission'
+            : 'Error'
+        this.message = message
+        return false
+      } finally {
+        this.busy = false
+        this.syncPromise = null
+        this.draw()
+      }
+    })()
+    this.syncPromise = task
+    return task
+  }
+  async service(op: 'parameters' | 'studio' | 'structure' | 'beats' | 'import' | 'marker' | 'doctor' | 'bin' | 'treatment' | 'palette' | 'trimGroup' | 'trimEach' | 'unpack', value = '', synced = false) {
     if (this.busy || !this.context.token || !this.context.name)
       throw Error('Refresh the active AE project first')
     this.busy = true
     this.draw()
+    let sent=false
     try {
+      if(!synced && (op==='studio'||op==='structure')){
+        const before=this.context
+        await this.send()
+        // A fresh CTI is intentional. A different selection or project requires review.
+        const target=(token:string)=>token.split('/').filter((_,i)=>i!==3).join('/')
+        if(target(before.token)!==target(this.context.token))throw Error('Project or selection changed. Refresh')
+      }
+      sent=true
       this.message = await this.send(undefined, undefined, [op, value])
+      this.syncState()
       return this.message
     } catch (e) {
       this.context = empty()
-      this.message = String(e) + ' · Check Adobe and refresh'
+      this.message = String(e) + (!sent||op==='doctor'||op==='parameters'?' · Refresh':' · Inspect changes, Undo if needed, then refresh')
+      this.state = 'Error'
       throw e
     } finally {
       this.busy = false
@@ -96,7 +160,7 @@ export class AfterEffects implements HostAdapter {
   private async send(a?: Action, out?: Output, service?: string[]) {
     const id = crypto.getRandomValues(new Uint32Array(4)).join('-')
     const command = a?.id || service?.[0] || 'inspect'
-    const script = packet([
+    const request = packet([
       id,
       command,
       this.context.token,
@@ -111,34 +175,77 @@ export class AfterEffects implements HostAdapter {
             ...out.photos.flat(),
             out.units.length,
             ...out.units.flatMap((u) => [u.length, ...u]),
+            ...(out.placement ? [out.placement] : []),
           ]
         : []),
     ])
+    // Diagnose in the same engine and round trip as the read-only inspection.
+    const script = command === 'inspect'
+      ? "(function(){if(typeof KyzennMotionKit==='undefined')return 'MK_NAMESPACE';" +
+        "if(!KyzennMotionKit || typeof KyzennMotionKit.dispatch!=='function')return 'MK_DISPATCH';" +
+        "if(KyzennMotionKit.version!=='0.3.0'||KyzennMotionKit.build!=='" + candidate + "')return 'MK_VERSION';" +
+        "try{return " + request + "}catch(e){return 'MK_EXCEPTION'}})()"
+      : request
     const started = performance.now()
-    const timer = setTimeout(() => {
-      this.message = 'Still waiting for Adobe. Do not retry.'
-      this.draw()
-    }, 10000)
+    let timer:ReturnType<typeof setTimeout>|undefined
     try {
-      const raw = await new Promise<string>((resolve) => this.cep!.evalScript(script, resolve))
-      if (!raw || raw === 'EvalScript error.')
-        throw Error('Bridge unavailable. Check the installed JSX and reload the extension')
-      const r = JSON.parse(raw)
-      if (r.id !== id || r.command !== command || typeof r.summary !== 'string')
+      const raw = await new Promise<string>((resolve,reject) => {
+        timer=setTimeout(()=>reject(Error(command==='inspect'?'No inspection reply. Refresh':'No reply. Adobe may still be working. Do not replay')),command==='inspect'?5000:30000)
+        try {
+          this.cep!.evalScript(script,resolve)
+        } catch {
+          reject(Error('CEP evalScript invocation failed'))
+        }
+      })
+      if (raw == null || raw === '') throw Error('Empty evalScript reply')
+      if (raw === 'EvalScript error.') throw Error('CEP could not evaluate the JSX request')
+      if (raw === 'MK_NAMESPACE') throw Error('JSX namespace missing in the CEP scripting engine')
+      if (raw === 'MK_DISPATCH') throw Error('JSX namespace loaded without dispatch')
+      if (raw === 'MK_VERSION') throw Error('Panel and JSX versions differ. Reload the complete CEP folder')
+      if (raw === 'MK_EXCEPTION') throw Error('JSX dispatcher threw during inspection')
+      if(typeof raw!=='string'||raw.length>1000000)throw Error('Invalid host response')
+      let r
+      try {r=JSON.parse(raw)}catch{throw Error('Unreadable host response')}
+
+      if (!r || r.id !== id || r.command !== command || typeof r.summary !== 'string')
         throw Error('Unexpected host reply. Inspect the project before retrying')
-      if (r.status !== 'ok') throw Error(r.error || 'Adobe rejected the request')
+      if (command === 'inspect') {
+        this.runtime = aeVersion(r.runtime ?? r.context?.version)
+        this.build = String(r.build || '')
+        if (r.runtime !== undefined && this.runtime.reason)
+          throw Error('Unsupported After Effects version · JSX · ' + this.runtime.reason)
+        if (this.environment.reason)
+          throw Error('Unsupported After Effects version · CEP · ' + this.environment.reason)
+      }
+      if (r.status !== 'ok') {
+        if (r.error === 'Error: Unsupported After Effects version') throw Error('Unsupported After Effects version')
+        if (command === 'inspect') throw Error('Dispatcher rejected inspection')
+        throw Error(typeof r.error === 'string' ? r.error.slice(0,240) : 'Adobe rejected the request')
+      }
       const ctx: Snapshot = r.context
       if (
         !ctx ||
         typeof ctx.name !== 'string' ||
         typeof ctx.token !== 'string' ||
-        !/^26\.[5-9]/.test(ctx.version) ||
+        aeVersion(ctx.version).reason ||
         !ctx.token ||
+        (ctx.issue !== undefined && typeof ctx.issue !== 'string') ||
+        (ctx.photos !== undefined && (!Array.isArray(ctx.photos) || ctx.photos.length > 64 ||
+          ctx.photos.some(p => !p || !Number.isSafeInteger(p.id) || typeof p.name !== 'string' ||
+            ![p.width,p.height].every(v => Number.isFinite(v) && v>0)))) ||
         !Number.isInteger(ctx.selection?.layers) ||
-        !Number.isInteger(ctx.selection?.keys)
+        !Number.isInteger(ctx.selection?.keys) || ctx.selection.layers<0 ||ctx.selection.keys<0 ||
+        (ctx.audioPath!==undefined && (typeof ctx.audioPath!=='string'||ctx.audioPath.length>4096)) ||
+        (ctx.time!==undefined&&!Number.isFinite(ctx.time)) ||
+        (ctx.comp && (typeof ctx.comp.name!=='string'||![ctx.comp.fps,ctx.comp.duration,ctx.comp.width,ctx.comp.height].every(n=>Number.isFinite(n)&&n>0)))||
+        (ctx.spans!==undefined && (!Array.isArray(ctx.spans)||ctx.spans.length>64||ctx.spans.some(l=>!l||typeof l.name!=='string'||![l.id,l.start,l.end,l.offset,l.index].every(Number.isSafeInteger))))||
+        (ctx.effects!==undefined&&(!Array.isArray(ctx.effects)||ctx.effects.length>512||ctx.effects.some(e=>!e||typeof e.matchName!=='string'||e.matchName.length>160||typeof e.version!=='string'||e.version.length>64||(e.displayName!==undefined&&(typeof e.displayName!=='string'||e.displayName.length>160)))))||
+        (ctx.curve!==undefined&&(!Array.isArray(ctx.curve)||ctx.curve.length!==4||!ctx.curve.every((n,i)=>Number.isFinite(n)&&(i%2?n>=-1&&n<=2:n>=0&&n<=1))))
       )
         throw Error('Invalid After Effects context. Refresh')
+      if (ctx.effects === undefined) ctx.effects = this.context.effects
       this.context = ctx
+      this.lastSyncAt = performance.now()
       return Number.isFinite(r.hostMs)
         ? r.summary +
             ' · ' +
@@ -154,11 +261,15 @@ export class AfterEffects implements HostAdapter {
   async run(actions?: Action[], prepare?: (a: Action) => Output) {
     if (this.busy) return
     let done = 0
+    let attemptedWrite = false
     const status = detect(this.cep, true)
-    if (status !== 'Connected') {
+    try { this.environment = aeVersion(JSON.parse(this.cep!.getHostEnvironment()).appVersion) }
+    catch { this.environment = aeVersion('') }
+    if (!actions) { this.runtime = aeVersion(''); this.build = '' }
+    if (status !== 'Connected' && !(status === 'Unsupported version' && !actions)) {
       this.state = status === 'Preview' ? 'Host unavailable' : status
       this.context = empty()
-      this.message = 'Load in After Effects 26.5–26.9 via CEP'
+      this.message = !this.cep ? 'CEP runtime absent' : status === 'Unsupported version' ? 'Requires After Effects 26.5–26.9' : 'AE CEP environment unavailable'
       this.draw()
       return
     }
@@ -166,6 +277,7 @@ export class AfterEffects implements HostAdapter {
     try {
       const steps = structuredClone(actions || [])
       if (actions) {
+        if(!this.context.token)throw Error('Refresh the active AE project before applying')
         const p = plan(steps, this)
         if (!p.validation.valid) throw Error(p.validation.errors.join(' · '))
         if (steps.length > 1 && steps.some((a) => a.id === 'motion.precompose'))
@@ -186,16 +298,11 @@ export class AfterEffects implements HostAdapter {
         if (reason) throw Error(reason)
         this.message = 'Step ' + (done + 1) + ' / ' + steps.length + ' · ' + byId(step.id).name
         this.draw()
+        attemptedWrite = true
         results.push(await this.send(step, outputs[done]))
         done++
       }
-      this.state = !this.context.name
-        ? 'No active project'
-        : !this.context.comp
-          ? 'No active composition'
-          : this.context.issue
-            ? 'Invalid selection'
-            : 'Connected'
+      this.syncState()
       this.message = actions
         ? (done < steps.length ? 'Stopped · ' : '') +
           done +
@@ -207,15 +314,14 @@ export class AfterEffects implements HostAdapter {
     } catch (e) {
       this.context = empty()
       const message = e instanceof Error ? e.message : String(e)
-      this.state = /permission|denied/i.test(message)
+      this.state = message.startsWith('Unsupported After Effects version') ? 'Unsupported version' : /permission|denied/i.test(message)
         ? 'Missing permission'
         : /select|locked|expression/i.test(message)
           ? 'Invalid selection'
           : 'Error'
       this.message =
         (actions ? done + ' completed · ' : '') +
-        message +
-        ' · Inspect changes, undo affected steps if needed, then refresh'
+        message + (attemptedWrite ? ' · Inspect changes, undo affected steps if needed, then refresh' : '')
     } finally {
       this.busy = false
       this.draw()

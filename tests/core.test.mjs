@@ -84,6 +84,8 @@ test('event fixture coverage', () => {
     list.some((x) => x.missing) && list.some((x) => x.duration < 1) && list.some((x) => x.name.length > 100),
   )
   assert.equal(list[0].src, list[7].src)
+  assert.ok(list.every(x=>!/[457]\.jpg$/.test(x.src)))
+  assert.deepEqual([list[4].src,list[5].src],['./night.webp','./ember.webp'])
   assert.equal(new Set(list.map((x) => x.ratio)).size, 4)
 })
 test('pause, cancel, fail, retry, complete and terminal states', () => {
@@ -105,4 +107,30 @@ test('pause, cancel, fail, retry, complete and terminal states', () => {
 test('URL validation without network', () => {
   for (const v of ['javascript:bad', 'file:///tmp', 'https://u:p@example.com', '']) assert.ok(urlError(v))
   assert.equal(urlError('https://example.org/authorised'), '')
+})
+
+import { shortcuts } from '../hosts/uxp/shortcuts.ts'
+test('Premiere shortcuts are unique and require the individual action and target', () => {
+  const all = shortcuts('', new Set())
+  assert.equal(new Set(all.map((c) => c.label)).size, all.length)
+  for (const row of all) {
+    assert.ok(!row.enabled && row.reason)
+    const enabled = shortcuts(row.label, new Set(['project', row.target, row.label])).find(
+      (c) => c.label === row.label,
+    ).enabled
+    assert.equal(enabled, ['local', 'host'].includes(row.route))
+  }
+  assert.equal(shortcuts('Comment', new Set(['sequence', 'project']))[0].enabled, false)
+})
+
+import { curveFamilies, graphPreview } from '../src/math.ts'
+test('stored curve previews, mirror, hold and finite influence bounds', () => {
+  const names = [...Object.keys(curveFamilies), 'Stepped hold', 'Double hit', 'Damped settle']
+  assert.equal(new Set(names.map((n) => JSON.stringify(graphPreview(n, 1, 10).points))).size, 8)
+  const custom = [0.2, -0.2, 0.7, 1]
+  const a = graphPreview('Custom', 1, -75, false, custom)
+  const b = graphPreview('Custom', 1, -75, true, JSON.parse(JSON.stringify(custom)))
+  assert.ok(Math.abs(a.points[12].value + b.points[52].value + 75) < 1e-8)
+  assert.equal(graphPreview('Custom', 1, 1, false, [0, 0, 1, 1]).approximate, true)
+  assert.throws(() => graphPreview('Custom', 1, 1, false, [0, NaN, 1, 1]))
 })

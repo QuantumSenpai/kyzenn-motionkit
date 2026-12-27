@@ -24,13 +24,14 @@ import { ReelScene, thumbnail } from './reels.tsx'
 import { FigmaScene } from './figma.tsx'
 import { TypeScene, cues } from './type.tsx'
 import { Player } from './player.tsx'
+import {effectLabels,showEffect} from './effects.tsx'
 import { capability } from './capabilities.ts'
 import { photo } from './mock.ts'
 import { clamp, ease, timeline } from './math.ts'
 function Commands() {
   const pinned = group().flatMap((g) => g.items)
   const list = commands.filter(
-    (c) => (s.filter === 'All' || s.filter === c.category) && fuzzy(c.name + ' ' + c.category, s.search),
+    (c) => (s.filter === 'All' || s.filter === c.category) && fuzzy(c.name + ' ' + c.category+(c.name==='Precompose'?' nest unpack expand':c.name==='Subtitle Styling'?' subtitles':''), s.search),
   )
   function rank(name: string) {
     return name.toLowerCase().startsWith(s.search.toLowerCase())
@@ -59,7 +60,9 @@ function Commands() {
             draw()
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && c && !reason) {
+            if(e.isComposing)return
+            if (e.key === 'Enter' && c) {
+              e.preventDefault()
               open(c.name)
               return
             }
@@ -85,6 +88,8 @@ function Commands() {
           }}
         />
       </div>
+      {s.search.trim()&&s.filter==='All'&&effectLabels.some(n=>fuzzy(n+(['Kick','Handheld','Recoil'].includes(n)?' shake punch':''),s.search))&&
+        <div class="wrap">{effectLabels.filter(n=>fuzzy(n+(['Kick','Handheld','Recoil'].includes(n)?' shake punch':''),s.search)).map(n=><B t="Open treatment preview" on={()=>showEffect(n)}>{n} · Preview</B>)}</div>}
       <div class="matches">
         {list.map((x, i) => (
           <B
@@ -113,7 +118,7 @@ function Commands() {
               active={pinned.includes(c.name)}
               on={() => toggle((group().find((g) => g.items.includes(c.name)) || group()[0]).items, c.name)}
             />
-            <B primary disabled={!!reason} on={() => open(c.name)}>
+            <B primary on={() => open(c.name)}>
               Open
             </B>
           </div>
@@ -134,6 +139,7 @@ function Commands() {
               }}
             />
           </label>
+          <small>Assigned · {Object.entries(prefs.keys).filter(([,k])=>k).map(([n,k])=>'⌥'+k+' '+n).join(' · ')||'None'}</small>
           <Fields fields={c.fields} p={params(c.name)} />
         </div>
       ) : (

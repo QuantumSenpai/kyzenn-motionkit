@@ -115,6 +115,7 @@ extension Engine {
     let f = job.options
     if job.task == "Metadata" || job.task == "Download" { return try download(job) }
     let src = try lock.withLock { try source(job.source) }
+    if ["Dialogue", "Music"].contains(job.task) { return try audioSummary(job, src) }
     if job.task == "Analyse" { return try analyse(job, src, mode) }
     try require(["Convert", "Proxy", "Copy"].contains(job.task), "Invalid task")
     let dir = try destination(job)
@@ -278,7 +279,7 @@ extension Engine {
       var elapsed = 0.0
       var diagnostic = ""
       do {
-        _ = try run("ffmpeg", params, timeout: 7200) { line in
+        _ = try run("ffmpeg", params, timeout: 7200, report: { line in
           if line.hasPrefix("out_time_us=") {
             elapsed = number(String(line.dropFirst(12))) / 1_000_000
           } else if line.hasPrefix("speed=") {
@@ -288,7 +289,7 @@ extension Engine {
           } else if !line.contains("=") {
             diagnostic = String(line.prefix(240))
           }
-        }
+        })
       } catch { throw Problem(error.localizedDescription + " " + diagnostic) }
     }
     try require(

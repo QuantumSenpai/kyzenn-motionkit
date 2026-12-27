@@ -181,6 +181,11 @@ function compile(r, c, ctx) {
       duration = i < cues.length ? Number(cues[i]) : p.duration;
       check(duration >= 0.1 && duration <= 120 && /\S/.test(line), 'Check text and cue lengths');
       end = start + duration;
+      if(p.animator && p.animator!=='Preset'){
+        var words=line.match(/\S+/g);
+        check(ownerCandidate && words && words.length<=96 && (words.length*p.wordStep+1)*frame<=duration,'Increase cue duration or reduce word stagger');
+        b=label(line,x,y,p.ink);b.wordAnimation=true;b.size=sz;start=end;continue;
+      }
       var focus =
         (p.hierarchy === 'First line' && i === 0) ||
         (p.hierarchy === 'Last line' && i === r.units.length - 1);
@@ -352,6 +357,16 @@ function compile(r, c, ctx) {
     }
     if (p.exit === 'Slide') end += duration * 0.2;
   } else check(false, 'Unsupported recipe');
+  if(!reel && r.placement && layers.length){
+    var first=layers[0].from,shift=placedTime(r.placement,c.time,end-first,0,c.duration)-first;
+    check(first+shift>=-.000001,'Insufficient time before placement');
+    for(i=0;i<layers.length;i++){
+      b=layers[i];b.from+=shift;b.to+=shift;
+      for(j=0;j<b.tracks.length;j++){b.tracks[j][1]+=shift;b.tracks[j][2]+=shift;}
+      if(b.frames)for(j=0;j<b.frames.length;j++)b.frames[j][0]+=shift;
+    }
+    end+=shift;
+  }
   check(
     layers.length <= 96 && end <= 3600 && (reel || end <= c.duration + 0.00001),
     'Use fewer layers or leave more time in the composition'
@@ -523,9 +538,17 @@ function generate(r, c, ctx) {
         doc.autoLeading = false;
         var tracking = Math.round(((p.tracking || 0) * 1000) / b.size);
         doc.tracking = tracking;
+        if(p.strokeWidth){doc.applyStroke=true;doc.strokeColor=rgb(p.strokeColor);doc.strokeWidth=p.strokeWidth;}
         text.setValue(doc);
+        if(b.wordAnimation)addWordAnimation(l,b,p,c.frameDuration);
         var rect = l.sourceRectAtTime(0, false);
         prop(l, 'Anchor Point').setValue([0, rect.top + rect.height / 2]);
+        if(p.safeMargin){
+          var mx=c.width*p.safeMargin/100,my=c.height*p.safeMargin/100;
+          check(rect.width<=c.width-2*mx && rect.height<=c.height-2*my,'Text exceeds safe area. Reduce size or wrap the line');
+          b.pos[0]=Math.max(mx-rect.left,Math.min(c.width-mx-rect.width-rect.left,b.pos[0]));
+          b.pos[1]=Math.max(my+rect.height/2,Math.min(c.height-my-rect.height/2,b.pos[1]));
+        }
         if (b.maskText) {
           var path = maskRect(l, rect.left, rect.top, rect.width, rect.height),
             full = path.value,
@@ -581,7 +604,7 @@ function speakerWork(r, c, layers) {
     );
   }
   if (n === 0 || n === 2)
-    check(/\S/.test(p.source) && !/[\\/:\r\n]/.test(p.source), 'Enter a filename without a path');
+    check(validName(p.source), 'Enter a filename without a path');
   if (n === 0) check(matches(l), 'Select the portrait still matching the filename');
   if (n === 2) {
     matte = l.index > 1 ? c.layer(l.index - 1) : null;
@@ -603,7 +626,7 @@ function speakerWork(r, c, layers) {
   if (n === 3) var rect = bounds(l, c);
   if (n >= 6) {
     var opacity = editable(prop(l, 'Opacity'), n === 7);
-    a = (n === 6 ? l.inPoint : l.outPoint - p.duration) + (n === 6 ? p.delay : -p.delay);
+    a = placedTime(r.placement,c.time,p.duration,l.inPoint,l.outPoint) + p.delay;
     if (opacity.numKeys)
       check(
         opacity.keyTime(opacity.numKeys) < a && opacity.keyValue(opacity.numKeys) === 100,

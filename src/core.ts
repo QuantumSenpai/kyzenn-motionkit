@@ -90,6 +90,7 @@ register(
   ['Curve editor'],
   {
     duration,
+    side: pick('Selected sides', ['Both','Incoming','Outgoing']),
     ease: pick('Curve', [...easings, 'Custom'], 'Smooth'),
     ...Object.fromEntries(
       ['X1', 'Y1', 'X2', 'Y2'].map((k, i) => [
@@ -201,6 +202,11 @@ register('Typography', types, {
   font,
   weight: pick('Weight', ['400', '500', '600', '700', '800'], '700'),
   size: num('Size', 32, 8, 100, 1, 'px'),
+  animator:pick('Word animation',['Preset','Word punch','Blur settle','Karaoke']),
+  wordStep:num('Word stagger',3,1,24,1,'frames'),
+  safeMargin:num('Safe margin',0,0,40,1,'%'),
+  strokeWidth:num('Stroke width',0,0,12,.5,'px'),
+  strokeColor:str('Stroke color','#151515'),
   tracking: num('Tracking', 0, -4, 20, 0.5, 'px'),
   leading: num('Leading', 1.1, 0.7, 3, 0.1),
   align: pick('Align', ['left', 'center', 'right'], 'center'),
@@ -335,11 +341,12 @@ export function parsePreset(raw: string): PresetRecipe {
       if (!c || !a.params || typeof a.params !== 'object') continue
       const added =
         c.category === 'Typography'
-          ? 'x y'
+          ? 'x y animator wordStep strokeWidth strokeColor safeMargin'
           : c.category === 'Figma'
             ? 'size stroke radius'
             : (
                 {
+                  'Curve editor':'side',
                   Align: 'bounds',
                   Trim: 'edge',
                   'Layer stagger': 'order unit frames seed',
@@ -349,7 +356,7 @@ export function parsePreset(raw: string): PresetRecipe {
               )[c.name]
       if (added) for (const k of added.split(' ')) if (!(k in a.params)) a.params[k] = c.defaults[k]
     }
-  const short = (v: unknown) => typeof v === 'string' && v.length <= 160
+  const short = (v: unknown) => typeof v === 'string' && v.length <= 160 && !/[\x00-\x1f\x7f]/.test(v)
   if (
     !p ||
     p.version !== 1 ||

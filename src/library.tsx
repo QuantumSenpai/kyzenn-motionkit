@@ -3,6 +3,7 @@ import { byId, parsePreset, recipe } from './core.ts'
 import type { PresetRecipe } from './contracts.ts'
 import { draw, load, prefs, saveAs, state as s, stock, toggle, update } from './state.ts'
 import { B, Select, Tabs, Text } from './ui.tsx'
+import { PinnedEffects } from './effects.tsx'
 import { Thumb } from './thumb.tsx'
 const all = () => [...prefs.saved, ...stock]
 function store(p: PresetRecipe) {
@@ -185,6 +186,7 @@ export function Library() {
           </label>
         </div>
       </details>
+      {f.scope!=='Recent' && <PinnedEffects query={f.q}/>}
       {edit && (
         <div class="stack job">
           <Text label="Rename" value={edit.name} on={(v) => set({ ...edit, name: v })} />

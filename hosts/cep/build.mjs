@@ -1,3 +1,5 @@
+import { aeVersion, candidate } from '../../src/ae-version.ts'
+import { studio, segmentCurve, cutTrack } from '../../src/studio.ts'
 import { commands, anchors } from '../../src/core.ts'
 import { curves, ease } from '../../src/math.ts'
 import { readFile } from 'node:fs/promises'
@@ -8,7 +10,7 @@ export const samples = Object.fromEntries(
     Array.from({ length: n + 1 }, (_, i) => ease(i / n, name)),
   ]),
 )
-export async function dispatcher() {
+export async function dispatcher(owner = false) {
   const schema = Object.fromEntries(
     commands.map((c) => [
       c.id,
@@ -22,12 +24,18 @@ export async function dispatcher() {
   )
   const source = await readFile('hosts/cep/host.jsx', 'utf8')
   const parts = await Promise.all(
-    ['motion', 'curves', 'recipes', 'services'].map((n) => readFile('hosts/cep/' + n + '.jsxinc', 'utf8')),
+    ['motion', 'curves', 'recipes', 'services', 'creative', ...(owner ? ['studio','structure','beats'] : [])].map((n) => readFile('hosts/cep/' + n + '.jsxinc', 'utf8')),
   )
-  return source
+  const jsx = source
+    .replace('/* version parser */', () => aeVersion.toString())
+    .replace('VERSION_ID', candidate)
     .replace(
       'var tables = null;',
-      () => 'var tables = ' + JSON.stringify({ schema, anchors, curves, samples }) + ';',
+      () => 'var tables = ' + JSON.stringify({ schema, anchors, curves, samples, studio:owner ? studio : undefined }, null, 1) + ';',
     )
-    .replace('/* handlers */', () => parts.join('\n'))
+    .replace('var ownerCandidate = false;', 'var ownerCandidate = ' + owner + ';')
+    .replace('/* handlers */', () => (owner ? segmentCurve.toString()+'\n'+cutTrack.toString()+'\n' : '') + parts.join('\n'))
+  if (jsx.includes('/[\\\\/') || /[\u2028\u2029]/.test(jsx))
+    throw Error('Unsafe ExtendScript character class or line separator in generated JSX')
+  return jsx
 }

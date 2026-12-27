@@ -117,14 +117,14 @@ extension Engine {
     if start > 0 || end != nil {
       args += ["--download-sections", "*\(start)-\(end ?? listing.duration)", "--force-keyframes-at-cuts"]
     }
-    _ = try run("yt-dlp", args + ["--", url], timeout: 7200) { line in
+    _ = try run("yt-dlp", args + ["--", url], timeout: 7200, report: { line in
       let parts = line.split(separator: "|")
       if parts.count == 4 && parts[0] == "MK" {
         try self.progress(
           number(parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " %"))),
           String(parts[2]) + " · ETA " + parts[3])
       }
-    }
+    })
     let file = staging.appendingPathComponent("video.mp4")
     try progress(99, "Verifying stream metadata")
     let out = try probe(file)

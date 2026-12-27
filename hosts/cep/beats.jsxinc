@@ -1,0 +1,50 @@
+function isBeat(marker){
+  return marker.getParameters().motionKitBeat==='v1';
+}
+function beatTask(c,raw){
+  var f=raw.split('|'),op=f[0],layer=c.selectedLayers[0],markers=f[1]==='Composition'?c.markerProperty:layer && layer.property('ADBE Marker'),
+    i,t,owned=[],dest=null,points=[],label=Number(f[3]),offset=Number(f[4]),prefix=f[5];
+  check(markers && markers.numKeys<=4096 && /^(Layer|Composition)$/.test(f[1]) &&
+    (f[1]==='Composition'||c.selectedLayers.length===1 && !layer.locked),'Choose one unlocked layer or composition');
+  check(/^(clear|next|previous|detect)$/.test(op),'Unknown marker command');
+  for(i=1;i<=markers.numKeys;i++)if(isBeat(markers.keyValue(i))){
+    owned.push(i);t=markers.keyTime(i);
+    if(op==='previous' && t<c.time-.00001 || op==='next' && dest===null && t>c.time+.00001)dest=t;
+  }
+  if(op==='next'||op==='previous'){
+    check(dest!==null,'No further MotionKit beat');
+    var navigate=function(){c.time=dest;return 'Beat at '+dest.toFixed(3)+' s';};
+    navigate.navigate=true;return navigate;
+  }
+  if(op==='clear')return function(){
+    for(i=owned.length-1;i>=0;i--)markers.removeKey(owned[i]);
+    return owned.length+' MotionKit beats removed';
+  };
+  check(f.length===8 && c.selectedLayers.length===1 && layer.hasAudio && layer.source instanceof FootageItem &&
+    layer.source.file && layer.source.file.fsName===decodeURIComponent(f[6]) && !layer.source.useProxy &&
+    !layer.locked && layer.stretch===100 && !layer.timeRemapEnabled,'Selected audio source changed');
+  check(/^(work|all)$/.test(f[2]) && label>=0 && label<=16 && label%1===0 && Math.abs(offset)<=2000 &&
+    prefix.length<=40 && !/[\r\n]/.test(prefix),'Invalid marker options');
+  var samples=f[7].split(','),first=Math.max(0,layer.inPoint,f[2]==='work'?c.workAreaStart:0),
+    end=Math.min(c.duration,layer.outPoint,f[2]==='work'?c.workAreaStart+c.workAreaDuration:c.duration);
+  check(samples.length<=2048,'Too many beats');
+  for(i=0;i<samples.length;i++){
+    check(/^\d{1,9}$/.test(samples[i]) && (!i || Number(samples[i])>Number(samples[i-1])),'Invalid beat samples');
+    t=layer.startTime+Number(samples[i])/16000;
+    if(t<first || t>=end)continue;
+    t=Math.round((t+offset/1000)/c.frameDuration)*c.frameDuration;
+    if(t<first || t>=end || (points.length && points[points.length-1]===t) ||
+      (markers.numKeys && Math.abs(markers.keyTime(markers.nearestKeyIndex(t))-t)<c.frameDuration*.5))continue;
+    points.push(t);
+  }
+  return function(){
+    for(i=0;i<points.length;i++){
+      var marker=new MarkerValue(prefix+' '+(i+1));
+      marker.label=label;marker.setParameters({motionKitBeat:'v1'});
+      markers.setValueAtTime(points[i],marker);
+      var idx=markers.nearestKeyIndex(points[i]);
+      check(Math.abs(markers.keyTime(idx)-points[i])<.00001 && isBeat(markers.keyValue(idx)),'Marker readback mismatch');
+    }
+    return points.length+' beats added · existing markers kept';
+  };
+}

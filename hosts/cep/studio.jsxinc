@@ -1,0 +1,357 @@
+function studioTask(c,raw) {
+  var fields=raw.split('|'),name=fields.shift(),recipe=tables.studio[name],layers=c.selectedLayers,
+    installed=recipe && recipe.group==='Plugins'?app.effects:[],step=c.frameDuration,jobs=[],tracks={},key,i,j;
+  check(recipe && recipe.tracks && layers.length && layers.length<=32,'Select 1–32 compatible layers');
+  function number(v,min,max) {
+    check(v && isFinite(Number(v)) && Number(v)>=min && Number(v)<=max,'Invalid recipe value');
+    return Number(v);
+  }
+  var mode=number(fields.shift(),0,4),frames=number(fields.shift(),1,600),out=number(fields.shift(),0,1),
+    rotation=number(fields.shift(),-360,360),blur=number(fields.shift(),0,3),motionBlur=number(fields.shift(),0,1),curve=[],duration=step*frames,
+    text=/( Typography|Subtitle Animation)$/.test(recipe.group),hit=recipe.group==='One Framers',audio=recipe.group==='Audio';
+  check(!(frames%1 || mode%1 || out%1) && (!hit || frames===1),'Invalid frame placement');
+  for(i=0;i<4;i++) curve.push(number(fields.shift(),i%2?-1:0,i%2?2:1));
+  var flow=(recipe.cut || recipe.shake && !recipe.shake[5]) && recipe.times && !out;
+  for(i=0;i<4 && flow;i++)if(curve[i]!==tables.curves[recipe.ease][i])flow=false;
+  if(out)curve=[1-curve[2],1-curve[3],1-curve[0],1-curve[1]];
+  var axis=recipe.shake?number(fields.shift(),-180,180):0,grouping=0,stagger=0,softness=100;
+  if(recipe.typography){
+    grouping=number(fields.shift(),0,3);
+    stagger=number(fields.shift(),0,.9);
+    softness=number(fields.shift(),0,100);
+    check(grouping%1===0,'Invalid text grouping');
+  }
+  while(fields.length) {
+    var field=fields.shift().split('=');
+    key=field[0];
+    check(field.length===2 && recipe.tracks.hasOwnProperty(key) && !tracks.hasOwnProperty(key),'Unexpected recipe channel');
+    var values=field[1].split(',');
+    check(values.length===(recipe.shake?recipe.times.length:recipe.tracks[key].length),'Incomplete recipe');
+    for(i=0;i<values.length;i++) values[i]=number(values[i],-20000,20000);
+    tracks[key]=values;
+  }
+  for(key in recipe.tracks)check(tracks.hasOwnProperty(key),'Missing recipe channel');
+  if(!text && !hit && !audio && rotation) {
+    var rot=tracks.distance?'rotate':'turn';
+    tracks[rot]=tracks[rot] || [0,0];
+    tracks[rot][out?0:tracks[rot].length-1]+=rotation;
+  }
+  function close(a,b) {return Math.abs(a-b)<.00001;}
+  var unit=Math.min(c.width,c.height)/1080,cut=null,left,right;
+  if(recipe.cut && layers.length===2){
+    left=layers[0].inPoint<layers[1].inPoint?layers[0]:layers[1];
+    right=left===layers[0]?layers[1]:layers[0];
+    if(!tracks.fade && close(left.outPoint,right.inPoint)){
+      for(key in tracks)if(tracks[key].length%2===0){
+        var a=tracks[key],mid=a.length/2;
+        a.splice(mid,0,(a[mid-1]+a[mid])/2);
+      }
+      cut=right.inPoint;
+      check(frames>=2 && close(placedTime(mode,c.time,duration,left.inPoint,right.outPoint)+duration/2,cut),
+        'Choose Center on Playhead at the edit, or align the duration midpoint to the cut');
+    }
+  }
+  function phase(k,count){
+    if(!recipe.times || recipe.times.length!==count)return k/(count-1);
+    return out?1-recipe.times[count-1-k]:recipe.times[k];
+  }
+  function record(job,p,values,times) {
+    editable(p,true);
+    check(p.canVaryOverTime && values.length>1,'Choose a keyframeable property');
+    if(p.numKeys)check(p.keyTime(1)>job.end+.00001 || p.keyTime(p.numKeys)<job.start-.00001,'Existing keys in target interval');
+    job.writes.push({p:p,values:values,times:times});
+  }
+  function write(job,p,values,times) {
+    check(p && !p.expression && (!p.numKeys || values.length>1),'Missing or protected parameter');
+    var a,b,dt,k,q,d,t,n,v,prev,read,shape=curve,sequence,incomingEase;
+    var dimensions=components(p.value).length,spatial=p.isSpatial;
+    var linear=curve[0]===0 && curve[1]===0 && curve[2]===1 && curve[3]===1;
+    var kind=times?KeyframeInterpolationType.HOLD:linear?KeyframeInterpolationType.LINEAR:KeyframeInterpolationType.BEZIER;
+    if(flow && values.length===recipe.times.length){
+      sequence=map(values,function(value){return components(value)[0];});
+    }
+    for(k=0;k<values.length;k++){
+      v=values[k];a=components(v);
+      check(a.length===dimensions,'Unexpected property dimensions');
+      for(q=0;q<a.length;q++)check(isFinite(a[q]) && (!p.hasMin || a[q]>=p.minValue) &&
+        (!p.hasMax || a[q]<=p.maxValue),'Value exceeds native range · '+p.name);
+      if(values.length===1){p.setValue(v);read=p.value;}
+      else {
+        t=times?times[k]:job.origin+job.span*phase(k,values.length);
+        if(job.split && (t<job.start-.000001 || t>job.end+.000001))continue;
+        check(p.canVaryOverTime && (!p.numKeys || !close(p.keyTime(p.nearestKeyIndex(t)),t)),'Key collision');
+        p.setValueAtTime(t,v);
+        n=p.nearestKeyIndex(t);
+        check(close(p.keyTime(n),t),'Key timing mismatch');
+        read=p.keyValue(n);
+        p.setInterpolationTypeAtKey(n,kind,kind);
+        if(prev!==undefined && !times && !linear){
+          b=components(values[k-1]);dt=t-prev;d=[];
+          for(q=0;q<a.length;q++)d.push(a[q]-b[q]);
+          if(spatial)d=[Math.sqrt(d[0]*d[0]+d[1]*d[1])];
+          if(sequence)shape=segmentCurve(curve,sequence,recipe.times,k);
+          // Commit both handles once, after the next key establishes the outgoing speed.
+          p.setTemporalEaseAtKey(n-1,incomingEase || p.keyInTemporalEase(n-1),temporal(shape,d,dt,false));
+          incomingEase=temporal(shape,d,dt,true);
+        }
+        prev=t;
+      }
+      for(q=0;q<a.length;q++)check(Math.abs(components(read)[q]-a[q])<.02,'Readback differs · '+p.name);
+    }
+    if(incomingEase)p.setTemporalEaseAtKey(n,incomingEase,p.keyOutTemporalEase(n));
+  }
+  function map(a,fn) {
+    var result=[];for(var m=0;m<a.length;m++)result.push(fn(a[m],m));return result;
+  }
+  function prepare(l) {
+    check(l instanceof AVLayer && !l.locked && (audio?l.hasAudio && l.audioEnabled:(l.enabled||l.nullLayer) && !l.threeDLayer),'Select unlocked, enabled compatible layers');
+    var createHit=hit && !l.adjustmentLayer;
+    if(hit)check(createHit ? layers.length===1 && !l.nullLayer : close((l.outPoint-l.inPoint)/step,1),
+      'Select one visual layer or a manually trimmed one-frame adjustment');
+    var start=hit && !createHit?l.inPoint:placedTime(mode,c.time,duration,l.inPoint,l.outPoint);
+    if(createHit)start=Math.floor(start/step+.000001)*step;
+    var origin=cut===null?start:cut-duration/2,end=start+duration;
+    if(cut!==null){start=l===left?origin:cut;end=l===left?cut:cut+duration/2;}
+    check(start>=Math.max(0,l.inPoint)-.000001 && end<=Math.min(c.duration,l.outPoint)+.000001,'Insufficient time at placement');
+    var job={layer:l,createHit:createHit,start:start,end:end,origin:origin,span:duration,split:cut!==null,writes:[],effects:[]},p,base,k,v;
+    if(motionBlur)check(!audio && !hit && !text && recipe.group!=='Plugins' && motionBlur===1,'Invalid motion blur mode');
+    if(text) {
+      var props=l.property('ADBE Text Properties');
+      check(props && props.property('ADBE Text Animators').canAddProperty('ADBE Text Animator'),'Select editable text');
+      if(recipe.typography){
+        var content=props.property('ADBE Text Document').value.text;
+        var units=grouping===3?1:grouping===2?content.split(/\r\n|\r|\n/).length:
+          grouping===1?(content.match(/\S+/g)||[]).length:content.replace(/[\r\n]/g,'').length;
+        check(units>0 && /\S/.test(content),'Select nonempty formatted text');
+        job.units=units;
+        job.groups=stagger===0?1:Math.min(16,units,frames);
+        check(job.groups*layers.length<=96,'Select fewer text layers');
+        if(tracks.red){
+          effect('ADBE Channel Blur','Red Blurriness',tracks.red);
+          effect('ADBE Channel Blur','Blue Blurriness',tracks.blue);
+        }
+      }
+      if(name==='Vertical Mask Reveal'||name==='Mask Reveal'){
+        var doc=props.property('ADBE Text Document'),masks=l.property('ADBE Mask Parade');
+        check(!doc.expression && !doc.numKeys && (!masks.numProperties || masks.numProperties===1 && masks.property(1).name==='MK · Vertical window'),'Vertical reveal needs static text without other masks');
+        if(!masks.numProperties)job.rect=l.sourceRectAtTime(start,false);
+      }
+      if(name==='Beat-Synced Word Reveal'||name==='Beat-Synced Words'){
+        var words=props.property('ADBE Text Document').value.text.match(/\S+/g),marks=c.markerProperty;
+        check(words && words.length<=96 && marks && marks.numKeys<=4096,'Use up to 96 words and composition beats');
+        if(recipe.typography){
+          check(grouping===1 && words.length<=16,'Use Words and up to 16 words per beat caption');
+          job.groups=words.length;
+        }
+        job.times=[start];
+        for(var b=1;b<=marks.numKeys && job.times.length<words.length;b++)
+          if(marks.keyTime(b)>start+.00001 && marks.keyTime(b)<job.end-.00001 && isBeat(marks.keyValue(b)))job.times.push(marks.keyTime(b));
+        check(job.times.length===words.length,'Need one composition beat per remaining word in range');
+        job.times.push(job.end);
+      }
+      return job;
+    }
+    function effect(match,label,values) {
+      if(recipe.group==='Plugins'){
+        var matches=0;
+        for(var z=0;effectCache && z<effectCache.length;z++)
+          if(effectCache[z].matchName===match && effectCache[z].version){
+            var current=installed[effectCache[z].slot];
+            check(current && current.matchName===match && String(current.version)===effectCache[z].version,'Plugin inventory changed. Reload panel');
+            matches++;
+          }
+        check(matches===1,'Plugin version missing or ambiguous');
+      }
+      var parade=l.property('ADBE Effect Parade');
+      if(!createHit && !text)for(var idx=1;idx<=parade.numProperties;idx++){
+        var prior=parade.property(idx);
+        check(prior.name!=='MK · '+name || prior.matchName!==match,'Already applied · edit the existing MotionKit effect');
+      }
+      check(!l.nullLayer && parade.canAddProperty(match),'Unavailable on this layer · '+match);
+      for(var h=0;h<job.effects.length;h++)if(job.effects[h].match===match){job.effects[h].params.push([label,values]);return;}
+      job.effects.push({match:match,params:[[label,values]]});
+    }
+    var geometry=hit || l.adjustmentLayer,scale=tracks.z || tracks.sx, x=tracks.x,y=tracks.y;
+    if(scale){
+      if(geometry){
+        effect('ADBE Geometry2','Uniform Scale',[0]);
+        effect('ADBE Geometry2','Scale Width',map(scale,function(a){return 100+a;}));
+        effect('ADBE Geometry2','Scale Height',map(tracks.sy||scale,function(a){return 100+a;}));
+      }else{
+        p=prop(l,'Scale');base=p.valueAtTime(start,false);
+        record(job,p,map(scale,function(a,m){return [base[0]*(1+a/100),base[1]*(1+(tracks.sy?tracks.sy[m]:a)/100)];}));
+      }
+    }
+    if(x || y){
+      p=prop(l,'Position');base=geometry?[l.width/2,l.height/2]:p.valueAtTime(start,false);
+      v=map(x||y,function(a,m){return [base[0]+unit*(x?x[m]:0),base[1]+unit*(y?y[m]:0)];});
+      if(geometry)effect('ADBE Geometry2','Position',v);else record(job,p,v);
+    }
+    if(tracks.turn){
+      if(geometry)effect('ADBE Geometry2','Rotation',tracks.turn);
+      else {
+        p=prop(l,'Rotate Z');base=p.valueAtTime(start,false);
+        record(job,p,map(tracks.turn,function(a){return base+a;}));
+      }
+    }
+    if(tracks.fade){
+      p=prop(l,'Opacity');base=p.valueAtTime(start,false);
+      record(job,p,map(tracks.fade,function(a){return base*(1-a/100);}));
+    }
+    if(tracks.volume){
+      p=l.property('ADBE Audio Group').property('ADBE Audio Levels');base=p.valueAtTime(start,false);
+      check(base.length===2,'Stereo levels required');
+      record(job,p,map(tracks.volume,function(a){
+        check(a<=0 && a>=-96 && Math.min(base[0],base[1])+a>=-192,'Check relative dB range');
+        return [base[0]+a,base[1]+a];
+      }));
+    }
+    var mapping={
+      focus:['Gaussian Blur 2','Blurriness'],bccBlur:['BCC_DIRECTIONALBLUR','Blur'],bccGlow:['BCC_GLOW','Mix with Original'],
+      shake:['S_Shake','Amplitude'],frequency:['S_Shake','Frequency'],brightness:['S_Glow','Brightness'],width:['S_Glow','Glow Width'],
+      rgb:['S_DistortRGB','Amount'],redWarp:['S_DistortRGB','Warp Red'],blueWarp:['S_DistortRGB','Warp Blue'],
+      chroma:['S_WarpChroma','Warp Amount'],toZ:['S_WarpChroma','To Z Dist'],flicker:['S_Flicker','Amplitude'],
+      softness:['S_Blur','Blur Amount'],rays:['S_Rays','Rays Brightness'],length:['S_Rays','Rays Length'],
+      blur:['Motion Blur','Blur Length'],spin:['Radial Blur','Amount'],radial:['Radial Blur','Amount'],
+      warp:['Turbulent Displace','Amount'],lens:['Optics Compensation','Field Of View (FOV)'],
+      twirl:['Twirl','Angle'],wave:['Wave Warp','Wave Height'],glow:['Glo2','Glow Intensity'],
+      exposure:['Exposure2','Exposure'],red:['Channel Blur','Red Blurriness'],blue:['Channel Blur','Blue Blurriness'],
+      green:['Channel Blur','Green Blurriness'],contrast:['Brightness & Contrast 2','Contrast'],
+      sharp:['Sharpen','Sharpen Amount'],poster:['Posterize','Level'],lines:['Venetian Blinds','Transition Completion'],
+      mosaic:['Mosaic','Horizontal Blocks'],stretch:['Mosaic','Vertical Blocks'],invert:['Invert','Blend With Original'],
+      white:['Fill','Opacity'],black:['Fill','Opacity'],wet:['Aud Reverb','Wet Out'],dry:['Aud Reverb','Dry Out'],
+      decay:['Aud Reverb','Decay'],high:['Aud HiLo','Cutoff Frequency'],low:['Aud HiLo','Cutoff Frequency'],
+      bass:['Aud BT','Bass'],distance:['S_BlurMoCurves','Z Dist'],rotate:['S_BlurMoCurves','Rotate'],
+      shift:['S_BlurMoCurves','Shift'],shutter:['S_BlurMoCurves','Shutter Duration'],radius:['PEDG','Radius'],light:['PEDG','Exposure']
+    };
+    var direction=recipe.shake?90+axis:tracks.y && !tracks.x?0:90;
+    if(motionBlur && !l.nullLayer && !tracks.blur && !tracks.radial && !tracks.spin && !tracks.focus) {
+      effect('ADBE Motion Blur','Direction',[direction]);
+      var lengths=recipe.shake?map(x,function(a,m){return Math.min(96,Math.sqrt(a*a+y[m]*y[m])*.46)*unit*blur;}):[0,blur*32*unit,0];
+      effect('ADBE Motion Blur','Blur Length',lengths);
+    }
+    if(tracks.radial)effect('ADBE Radial Blur','Type',[2]);
+    if(tracks.blur)effect('ADBE Motion Blur','Direction',[direction]);
+    if(tracks.stretch)effect('ADBE Mosaic','Horizontal Blocks',[Math.min(1000,l.width)]);
+    if(tracks.lines)effect('ADBE Venetian Blinds','Width',[5]);
+    if(tracks.low || tracks.high)effect('ADBE Aud HiLo','Filter Options',[tracks.low?2:1]);
+    if(tracks.white || tracks.black)effect('ADBE Fill','Color',[tracks.white?[1,1,1,1]:[0,0,0,1]]);
+    for(k in tracks)if(mapping[k]){
+      var entry=mapping[k];v=tracks[k];
+      if(k==='blur'||k==='focus'||k==='shift')v=map(v,function(a){return a*unit;});
+      if(k==='bccGlow')v=map(v,function(a){return 100-a;});
+      if(k==='invert')v=[100-v[0]];
+      if(k==='distance')v=map(v,function(a){return 100/(100+a);});
+      if(k==='shift')v=map(v,function(a){return [a,0];});
+      effect((recipe.group==='Plugins'?'':'ADBE ')+entry[0],entry[1],v);
+    }
+    check(job.writes.length || job.effects.length,'No supported channels');
+    return job;
+  }
+  if(cut!==null){
+    var incoming={};
+    for(key in tracks){
+      incoming[key]=cutTrack(tracks[key],key,true);
+      tracks[key]=cutTrack(tracks[key],key,false);
+    }
+    jobs.push(prepare(left));
+    tracks=incoming;
+    jobs.push(prepare(right));
+  }else if(tracks.fade && layers.length===2){
+    var top=left.index<right.index?left:right;
+    check(left.outPoint>right.inPoint,'Overlap the shots for a dissolve');
+    tracks.fade=top===left?[0,100]:[100,0];
+    var dissolve=prepare(top);
+    check(dissolve.start>=right.inPoint && dissolve.end<=Math.min(left.outPoint,right.outPoint) && left.enabled && right.enabled,'Both shots must cover the dissolve');
+    jobs.push(dissolve);
+  }else for(i=0;i<layers.length;i++)jobs.push(prepare(layers[i]));
+  // A bounded set of disjoint ranges keeps Source Text and existing animators intact.
+  function grouped(job){
+    var labels={opacity:'Opacity',rise:'Position 3D',slide:'Position 3D',size:'Scale 3D',wide:'Scale 3D',
+      soft:'Blur',tracking:'Tracking Amount',angle:'Rotation',scramble:'Character Offset'};
+    for(var g=0;g<job.groups;g++){
+      var index=out?job.groups-1-g:g,offset=job.groups===1?0:stagger*index/(job.groups-1);
+      var window={origin:job.start+offset*duration,span:job.groups===1?duration:duration*(1-stagger)};
+      if(job.times){window.origin=job.times[index];window.span=job.times[index+1]-window.origin;}
+      var animator=job.layer.property('ADBE Text Properties').property('ADBE Text Animators').addProperty('ADBE Text Animator');
+      animator.name='MK · '+name+(out?' · Out ':' · In ')+(g+1);
+      var selector=animator.property('ADBE Text Selectors').addProperty('ADBE Text Selector');
+      var adv=selector.property('ADBE Text Range Advanced');
+      if(grouping===1 || grouping===2)adv.property('ADBE Text Range Type2').setValue(grouping+2);
+      adv.property('ADBE Text Selector Smoothness').setValue(softness);
+      selector.property('ADBE Text Percent Start').setValue(100*Math.floor(g*job.units/job.groups)/job.units);
+      selector.property('ADBE Text Percent End').setValue(100*Math.floor((g+1)*job.units/job.groups)/job.units);
+      var props=animator.property('ADBE Text Animator Properties');
+      var sign=name==='Alternating Direction' && g%2?-1:1;
+      for(var k in tracks)if(labels[k] && !(k==='slide' && tracks.rise)){
+        var p=props.addProperty('ADBE Text '+labels[k]);
+        var vals=map(tracks[k],function(v,m){
+          if(k==='size'||k==='wide')return [v,k==='wide'?100:v,100].slice(0,p.value.length);
+          if(k==='rise'||k==='slide')return [tracks.slide?tracks.slide[m]*unit*sign:0,tracks.rise?tracks.rise[m]*unit:0,0].slice(0,p.value.length);
+          if(k==='soft')return [v*unit,v*unit];
+          return k==='angle'?v*sign:v;
+        });
+        write(window,p,vals);
+      }
+    }
+  }
+  function animator(job){
+    if(job.rect){
+      var rect=job.rect;
+      maskRect(job.layer,rect.left-4,rect.top-4,rect.width+8,rect.height+8);
+      job.layer.property('ADBE Mask Parade').property(1).name='MK · Vertical window';
+    }
+    if(recipe.typography){grouped(job);return;}
+    var a=job.layer.property('ADBE Text Properties').property('ADBE Text Animators').addProperty('ADBE Text Animator');
+    a.name='MK · '+name+(out?' · Out':' · In');
+    var props=a.property('ADBE Text Animator Properties'),names={opacity:'Opacity',rise:'Position 3D',slide:'Position 3D',
+      wide:'Scale 3D',size:'Scale 3D',soft:'Blur',tracking:'Tracking Amount',angle:'Rotation',scramble:'Character Offset'};
+    for(var k in tracks){
+      var p=props.addProperty('ADBE Text '+names[k]),v=tracks[k][0];
+      if(k==='size'||k==='wide')v=[v,k==='wide'?100:v,100].slice(0,p.value.length);
+      if(k==='rise'||k==='slide')v=[k==='slide'?v:0,k==='rise'?v:0,0].slice(0,p.value.length);
+      if(k==='soft')v=[v,v];
+      write(job,p,[v]);
+    }
+    var selector=a.property('ADBE Text Selectors').addProperty('ADBE Text Selector');
+    if(recipe.words)selector.property('ADBE Text Range Advanced').property('ADBE Text Range Type2').setValue(3);
+    var vals=job.times?map(job.times,function(t,k){return 100*Math.min(k+1,job.times.length-1)/(job.times.length-1);}):[0,100];
+    if(job.times && out)vals=map(job.times,function(t,k){return 100*k/(job.times.length-1);});
+    write(job,selector.property('ADBE Text Percent Start'),out?vals.reverse():vals,job.times);
+  }
+  return function(){
+    for(i=0;i<jobs.length;i++){
+      var job=jobs[i];
+      if(job.createHit){
+        var hitLayer=c.layers.addSolid([1,1,1],'MK · '+name,c.width,c.height,c.pixelAspect,c.duration);
+        hitLayer.adjustmentLayer=true;
+        hitLayer.inPoint=job.start;hitLayer.outPoint=job.end;
+        hitLayer.moveBefore(job.layer);
+        check(close(hitLayer.inPoint,job.start) && close(hitLayer.outPoint,job.end),'Hit timing mismatch');
+        job.layer=hitLayer;
+      }
+      if(text)animator(job);
+      if(motionBlur && !job.layer.adjustmentLayer)job.layer.motionBlur=true;
+      for(j=0;j<job.effects.length;j++){
+        var spec=job.effects[j],fx=job.layer.property('ADBE Effect Parade').addProperty(spec.match);
+        try{
+          check(fx.matchName===spec.match,'Effect identifier mismatch');
+          for(var m=0;m<spec.params.length;m++){
+            var pair=spec.params[m],target=fx.property(pair[0]);
+            check(target && target.name===pair[0] && target.matchName && (!target.numKeys),'Unverified parameter · '+pair[0]);
+            if(spec.match==='BCC_GLOW')check(target.hasMin && target.minValue===0 && target.hasMax && target.maxValue===100,'Unverified BCC mix range');
+            var data=pair[1];
+            if(spec.match==='ADBE Fill' && pair[0]==='Opacity' && target.hasMax && target.maxValue===1)
+              data=map(data,function(a){return a/100;});
+            write(job,target,data);
+          }
+          fx.name='MK · '+name;
+        }catch(err){fx.remove();throw err;}
+      }
+      for(j=0;j<job.writes.length;j++){
+        var w=job.writes[j];write(job,w.p,w.values);
+      }
+    }
+    return name+' · '+jobs.length+(hit?' static hits':' editable animations');
+  };
+}

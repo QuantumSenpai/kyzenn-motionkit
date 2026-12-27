@@ -70,7 +70,7 @@ export function capability(c: CommandDefinition, host: Host) {
   return {
     host,
     supported,
-    target: pr ? '26.0' : '26.5',
+    target: pr ? '26.0' : '26.5–26.9',
     minimumVerified: null,
     project: reel || (pr && supported) ? 'project' : pr ? 'sequence' : 'composition',
     selection,

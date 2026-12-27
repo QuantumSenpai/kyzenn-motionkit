@@ -1,5 +1,35 @@
 function service(r, ctx) {
   var comp = project.activeItem;
+  if (ownerCandidate && r.command==='parameters') {
+    check(ctx.comp && comp.selectedLayers.length===1,'Select one layer with an existing effect');
+    return function(){
+      var group=comp.selectedLayers[0].property('ADBE Effect Parade'),rows=[],i,j,k;
+      for(i=1;group && i<=group.numProperties && i<=64 && rows.length<160;i++){
+        var fx=group.property(i),id=String(fx.matchName);
+        if(!/^(S_|BCC|PEDG|ADBE (Aud |Motion Blur|Fill|Glo2|Geometry2))/.test(id))continue;
+        var version='';
+        for(k=0;effectCache && k<effectCache.length;k++)if(effectCache[k].matchName===id)version=effectCache[k].version;
+        rows.push(id+' · '+(version || 'version unknown'));
+        for(j=1;j<=fx.numProperties && rows.length<160;j++){
+          var p=fx.property(j);
+          if(p.propertyType!==PropertyType.PROPERTY || p.propertyValueType===PropertyValueType.NO_VALUE)continue;
+          rows.push(j+' '+p.name+' · '+p.matchName+' · type '+p.propertyValueType+
+            (p.canVaryOverTime?' · keyable':' · static')+(p.hasMin?' · min '+p.minValue:'')+(p.hasMax?' · max '+p.maxValue:''));
+        }
+      }
+      if(rows.length>=160)rows.push('Report truncated');
+      return rows.length?rows.join('\n'):'No matching effect on the selected layer';
+    };
+  }
+  if (ownerCandidate && /^(studio|structure|beats)$/.test(r.command)) {
+    check(ctx.comp,'Open a composition');
+    if (r.command === 'structure') return structureTask(comp,r.path);
+    if (r.command === 'beats') return beatTask(comp,r.path);
+    return studioTask(comp,r.path);
+  }
+  if (r.command === 'palette') return paletteTask(comp,ctx,r.path);
+  if (/^(trimGroup|trimEach|unpack)$/.test(r.command)) return trimTask(comp,ctx,r.command);
+  if (r.command === 'treatment') return creative(comp, ctx, r.path);
   if (r.command === 'marker') {
     check(ctx.comp && comp.markerProperty, 'Open a composition with marker support');
     var markers = comp.markerProperty,
@@ -20,7 +50,7 @@ function service(r, ctx) {
     };
   }
   if (r.command === 'bin') {
-    check(/\S/.test(r.path) && r.path.length <= 120 && !/[\\/:\r\n]/.test(r.path), 'Enter a plain bin name');
+    check(r.path.length <= 120 && validName(r.path), 'Enter a plain bin name');
     var root = project.rootFolder;
     check(root.numItems <= 300, 'Too many root items for bounded bin lookup');
     for (var i = 1; i <= root.numItems; i++)
@@ -105,4 +135,56 @@ function service(r, ctx) {
       findings.slice(0, 25).join(' · ')
     );
   };
+}
+
+// Private until composition marker ownership and Undo are verified.
+function beatMarkers(comp, frames, run, remove) {
+  var markers = comp.markerProperty, step = comp.frameDuration, owner = 'MotionKit/' + run,
+    label = 'MotionKit Beat', pending = [], seenFrames = {}, i, frame, time, index, value;
+  check(/^[a-zA-Z0-9_-]{1,48}$/.test(run) && frames.length <= 128 && step > 0, 'Invalid beat run');
+  function at(t) {
+    if (!markers.numKeys) return 0;
+    var k = markers.nearestKeyIndex(t);
+    return Math.abs(markers.keyTime(k) - t) < 0.000001 ? k : 0;
+  }
+  function snapshot(v) {
+    return json([v.comment,v.chapter,v.duration,v.label,v.url,v.frameTarget,v.cuePointName,
+      v.eventCuePoint,v.protectedRegion,v.getParameters()]);
+  }
+  for (i = 0; i < frames.length; i++) {
+    frame = frames[i];
+    check(typeof frame === 'number' && frame >= 0 && frame % 1 === 0 && frame * step < comp.duration, 'Invalid beat frame');
+    if (seenFrames[frame]) continue;
+    seenFrames[frame] = true;
+    time = frame * step;
+    index = at(time);
+    if (!remove && !index) pending.push(frame);
+    if (remove && index) {
+      value = markers.keyValue(index);
+      if (value.comment === label && value.chapter === owner && remove[frame] === snapshot(value)) pending.push(frame);
+    }
+  }
+  var receipt = {};
+  if (!pending.length) return receipt;
+  app.beginUndoGroup('MotionKit Beats');
+  try {
+    for (i = 0; i < pending.length; i++) {
+      frame = pending[i];
+      time = frame * step;
+      if (remove) {
+        markers.removeKey(at(time));
+        check(!at(time), 'Check marker removal and Undo');
+      } else {
+        value = new MarkerValue(label);
+        value.chapter = owner;
+        markers.setValueAtTime(time, value);
+        index = at(time);
+        check(index, 'Missing marker. Check Undo');
+        value = markers.keyValue(index);
+        check(value.comment === label && value.chapter === owner, 'Marker changed. Check Undo');
+        receipt[frame] = snapshot(value);
+      }
+    }
+  } finally { app.endUndoGroup(); }
+  return receipt;
 }

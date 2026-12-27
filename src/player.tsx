@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
-import { draw, prefs, state as s } from './state.ts'
+import { draw, update, prefs, state as s } from './state.ts'
 import { B, NumberBox, Select } from './ui.tsx'
 import { num } from './core.ts'
 const positions = new Map<string, number>()
@@ -10,11 +10,13 @@ export function Player({
   format = false,
   identity = '',
   initial = 0.42,
+  fps=30,
 }: {
   duration: number
   scene: (time: number) => ComponentChildren
   format?: boolean
   identity?: string
+  fps?: number
   initial?: number
 }) {
   const key = identity || (s.modal === 'Workflow' ? 'Workflow' : 'Curve editor')
@@ -28,6 +30,7 @@ export function Player({
   }, [key])
   useEffect(() => {
     positions.set(key, time)
+    if(positions.size>96)positions.delete(positions.keys().next().value!)
   }, [time])
   useEffect(() => {
     if (!playing) return
@@ -63,11 +66,14 @@ export function Player({
       if (!e.isIntersecting) play(false)
     })
     observer.observe(box.current!)
+    const pause=()=>play(false)
+    window.addEventListener('blur',pause)
     document.addEventListener('visibilitychange', stop)
     id = requestAnimationFrame(frame)
     return () => {
       cancelAnimationFrame(id)
       observer.disconnect()
+      window.removeEventListener('blur',pause)
       document.removeEventListener('visibilitychange', stop)
     }
   }, [playing, duration, s.speed, s.quality, s.loop, identity])
@@ -161,7 +167,7 @@ export function Player({
           }}
         />
         <small class="clock">
-          {Math.round(time * 30)}f / {duration.toFixed(2)}s
+          {Math.round(time * fps)}f / {duration.toFixed(2)}s
         </small>
       </div>
       <div class="transport wrap">
@@ -189,12 +195,12 @@ export function Player({
           }}
         />
         <Select
-          label="Speed"
+          label={identity.startsWith('fx/')?'Playback speed':'Speed'}
           items={['0.25×', '0.5×', '1×', '1.5×', '2×']}
           value={s.speed + '×'}
           on={(v) => {
-            s.speed = parseFloat(v)
-            draw()
+            prefs.speed = s.speed = parseFloat(v)
+            update()
           }}
         />
         <Select

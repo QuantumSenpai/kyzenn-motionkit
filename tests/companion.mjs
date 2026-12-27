@@ -1,3 +1,4 @@
+import { audioJob } from '../src/companion.ts'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -151,8 +152,67 @@ try {
   assert.equal(files.length, large ? 160 : 7)
   const id = files.find((a) => a.path === video).id,
     pid = files.find((a) => a.path === photo).id
-  if (process.argv.includes('--browser')) {
-    await (await import('./media-browser.mjs')).testDock(session)
+  if (process.argv.includes('--audio')) {
+    for (const minutes of [60, 120]) {
+      const path = input + '/trial' + minutes + '.flac'
+      ff(['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', String(minutes * 60), path])
+      const source = (await api('list')).assets.find((a) => a.path === path).id
+      const original = hash(path)
+      const submit = () => queue('Dialogue', [source], { roles: 'dialogue' })
+      const run = await submit()
+      await waitFor((j) => j.at(-1).progress > 0)
+      const cancel = performance.now()
+      await api('cancel', { id: run.id })
+      assert.equal((await waitFor(allDone)).at(-1).state, 'Cancelled')
+      console.log('cancel ms', Math.round(performance.now() - cancel))
+      const startTime = performance.now()
+      await submit()
+      let peak = 0,
+        progress = 0
+      const job = (
+        await waitFor((jobs) => {
+          peak = Math.max(peak, +execFileSync('/bin/ps', ['-p', String(child.pid), '-o', 'rss=']).toString())
+          if (jobs.at(-1).progress > 0) progress++
+          return allDone(jobs)
+        }, 180000)
+      ).at(-1)
+      const result = verified(job)
+      assert.deepEqual(JSON.parse(result.gaps), [[0, minutes * 60 * 16000]])
+      assert.equal(hash(path), original)
+      const seconds = (performance.now() - startTime) / 1000
+      const restarted = performance.now()
+      await stop()
+      await start()
+      const resumed = (await api('status')).ledger.jobs.at(-1)
+      assert.equal(resumed.id, job.id)
+      assert.deepEqual(resumed.result, result)
+      console.log('summary restart ms', Math.round(performance.now() - restarted))
+      console.log({
+        minutes,
+        seconds,
+        rtf: seconds / (minutes * 60),
+        peakKiB: peak,
+        progress,
+        outputFiles: readdirSync(output).length,
+      })
+    }
+  } else if(process.argv.includes('--interaction')){
+    const path=input+'/interaction.mp4'
+    ff(['-f','lavfi','-i','color=black:s=1280x720:r=1/60:d=7200','-c:v','libx264','-an',path])
+    const asset=(await api('list')).assets.find(a=>a.path===path)
+    let job
+    try {
+      await (await import('./interactions.mjs')).measure(async()=>{
+        job=await queue('Convert',[asset.id],{fps:'60',format:'MP4 H.264',bitrate:'256'})
+        await waitFor(jobs=>jobs.some(j=>j.id===job.id&&j.state==='Running'))
+      },async()=>job?(await api('status')).ledger.jobs.find(j=>j.id===job.id)?.state==='Running':false)
+    }finally{if(job){await api('cancel',{id:job.id});await waitFor(allDone)}}
+  } else if (process.argv.includes('--browser')) {
+    await (await import('./media-browser.mjs')).testDock(session,()=>{
+      const path=input+'/transient-check.wav'
+      ff(['-f','lavfi','-i',"aevalsrc='if(lt(mod(t,0.5),0.01),0.8*sin(6000*t),0)':s=16000:d=4",path])
+      return path
+    })
   } else if (process.argv.includes('--serve')) {
     process.stdout.write('QA ' + session + '\n')
     await once(process, 'SIGTERM')
@@ -216,14 +276,7 @@ try {
     await queue('Copy', [pid], { folder: '01 Opening' })
     assert.equal((await waitFor(allDone)).at(-1).state, 'Failed')
     console.log('PASS original filename copy, selections and overwrite prevention')
-    for (const format of [
-      'MP4 H.264',
-      'MP4 HEVC',
-      'ProRes LT',
-      'ProRes 422',
-      'MOV Remux',
-      'ProRes Proxy',
-    ]) {
+    for (const format of ['MP4 H.264', 'MP4 HEVC', 'ProRes LT', 'ProRes 422', 'MOV Remux', 'ProRes Proxy']) {
       const proxy = format === 'ProRes Proxy'
       const options = {
         format,
@@ -287,6 +340,50 @@ try {
     const cancelled = await waitFor(allDone)
     assert.ok(cancelled.slice(-2).every((j) => j.state === 'Cancelled'))
     console.log('PASS cancellation ms', Math.round(performance.now() - before))
+    for (const bpm of [90, 120]) {
+      const stem = input + '/clicks' + bpm + '.wav'
+      ff([
+        '-f',
+        'lavfi',
+        '-i',
+        "aevalsrc='if(lt(mod(t," + 60 / bpm + "),0.01),0.8*sin(6000*t),0)':s=16000:d=8",
+        stem,
+      ])
+      const source = (await api('list')).assets.find((a) => a.path === stem).id
+      await api('queue', bpm===120?{task:'Music',ids:source,roles:'auto'}:audioJob('Music', source, ['music']))
+      const hits = JSON.parse(verified((await waitFor(allDone)).at(-1)).hits)
+      assert.equal(hits.length, (8 * bpm) / 60)
+      assert.ok(hits.every(([sample], i) => Math.abs(sample / 16000 - (60 * i) / bpm) < 1 / 60))
+      console.log('PASS', bpm, hits.length, 'onsets within one 60 fps frame')
+    }
+    const audio = input + '/dialogue.wav'
+    ff([
+      '-f',
+      'lavfi',
+      '-i',
+      "aevalsrc='if(between(t,1,2),0.1*sin(2000*t),0)|if(between(t,1,2),-0.1*sin(2000*t),if(between(t,3,4),0.1*sin(2000*t),0))':s=16000:d=5",
+      audio,
+    ])
+    const aid = (await api('list')).assets.find((a) => a.path === audio).id
+    await assert.rejects(queue('Dialogue', [aid], { roles: 'music' }))
+    await queue('Dialogue', [aid], { roles: 'dialogue' })
+    assert.equal((await waitFor(allDone)).at(-1).state, 'Failed')
+    await api('queue', audioJob('Dialogue', aid, ['dialogue', 'dialogue']))
+    const summary = verified((await waitFor(allDone)).at(-1))
+    assert.deepEqual(JSON.parse(summary.gaps), [
+      [0, 16000],
+      [32160, 48000],
+      [64160, 80000],
+    ])
+    await queue('Dialogue', [aid], { roles: 'dialogue,music' })
+    const excluded = verified((await waitFor(allDone)).at(-1))
+    assert.deepEqual(JSON.parse(excluded.gaps), [
+      [0, 16000],
+      [32160, 80000],
+    ])
+    await queue('Dialogue', [id], { roles: 'dialogue' })
+    assert.equal((await waitFor(allDone)).at(-1).state, 'Failed')
+    console.log('PASS anti-phase dialogue, active second mic, leading and trailing silence')
     await queue('Analyse', [id], { samples: '6' })
     const recoveryStart = performance.now()
     await stop()

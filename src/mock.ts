@@ -29,7 +29,11 @@ export interface Asset {
   missing?: boolean
   ratio?: number
 }
-export const photo = (i: number) => './photos/' + (i % 8) + '.jpg'
+export const sampleStills = ['./night.webp', './ember.webp']
+export function photo(i:number){
+  const n=i%8
+  return n===4 ? sampleStills[0] : n===5 || n===7 ? sampleStills[1] : './photos/'+n+'.jpg'
+}
 export function eventAssets(): Asset[] {
   return Array.from({ length: 160 }, (_, i) => {
     const video = i >= 119

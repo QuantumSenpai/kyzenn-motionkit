@@ -10,7 +10,7 @@
 | FFmpeg and FFprobe 9.0.2 | VERIFIED | Synthetic 32 px video piped through FFprobe. Both under /opt/homebrew/bin |
 | yt-dlp 2026.08.19 | PARTIALLY VERIFIED | /opt/homebrew/bin/yt-dlp version only. No extraction or downloading |
 | After Effects 26.5.0 | PARTIALLY VERIFIED | Installed app and CEPHtmlEngine 12.0.1.2. XML parses and paths exist. AEFT 26.5–26.9 panel, CSXS 12.0, file-based static page tested in Chrome |
-| Actual After Effects loading | BLOCKED | Unsigned CEP package and no enabled PlayerDebugMode detected. No security or extension directory changes. Dispatcher UNTESTED |
+| Actual After Effects loading | PENDING OWNER | 27 December 2026 read-only check supersedes earlier preference observations. CSXS.12 PlayerDebugMode reads 1. Unsigned CEP owner 0.2.0 has not been loaded in AE. No settings or installation changes. |
 | Premiere Pro 26.0.0 | PARTIALLY VERIFIED | App installed. Manifest v5 with premierepro host and motionkit panel registration. Planner, inspection and transaction tests use synthetic objects only |
 | UXP Developer Tool and actual loading | BLOCKED | Tool absent from standard app folders and Spotlight search. No installed plugin or host runtime test |
 | Native effects and undo | UNTESTED | Zero project writes tested. See [command matrix](docs/COMMANDS.md) |
@@ -27,3 +27,9 @@ Used [Adobe CEP 12](https://github.com/Adobe-CEP/CEP-Resources/tree/master/CEP_1
 | Pr 26.0.0 | Disposable sequence, marker at playhead tick | UDT absent | Expect one transaction, untested | BLOCKED |
 
 No other real host operation was attempted. JavaScript fixture and browser results belong in PROGRESS.md only. Verify host state and Undo for each command before changing its matrix status.
+
+26 December 2026 · Bundle metadata still reports AE 26.5.0 and Premiere 26.0.0. No CSXS.12 debug key or UDT in /Applications. Loading remains owner-only. Neither application was started.
+
+### AE R1 · CEP 0.1.1
+
+The owner observed the previous panel shell running in AE 26.5.0 and an unavailable bridge. At the start of R1 the installed folder matched the previous local build. The new candidate passed packaged JSX registration and inspection in an isolated JavaScript engine, plus packaged panel tests with simulated CEP. The installed copy was only read. Real inspection, write readback and Undo remain pending the [owner smoke check](docs/VERIFY.md#r1-candidate-installation-and-first-edit).

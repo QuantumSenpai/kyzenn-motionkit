@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.kyzenn.motionkit" ExtensionBundleVersion="0.1.0" ExtensionBundleName="KYZENN MotionKit">
-  <ExtensionList><Extension Id="com.kyzenn.motionkit.panel" Version="0.1.0"/></ExtensionList>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.kyzenn.motionkit" ExtensionBundleVersion="0.3.0" ExtensionBundleName="KYZENN MotionKit">
+  <ExtensionList><Extension Id="com.kyzenn.motionkit.panel" Version="0.3.0"/></ExtensionList>
   <ExecutionEnvironment>
-    <HostList><Host Name="AEFT" Version="[26.5,26.9]"/></HostList>
+    <HostList><Host Name="AEFT" Version="[26.5,26.10)"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
     <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="12.0"/></RequiredRuntimeList>
   </ExecutionEnvironment>

@@ -1,0 +1,263 @@
+// Owner candidate only. Every parameter target is chosen here, never by the packet.
+function creative(comp, ctx, raw) {
+  var fields = raw.split('~'), kind = fields.shift(), versions = fields.shift(), layers = comp && comp.selectedLayers,
+    geometry = /^(squeezeX|squeezeY|basic|quick|wave|wave2|bounceIn|bounceOut|kick|handheld|recoil|push|whip|zoom)$/,
+    cut = /^(blur|push|whip|zoom)$/.test(kind), pixel = /^(pixel|burst)$/.test(kind),
+    light = /^(dark|white|flash)$/.test(kind), defs = [], selected = [], jobs = [], i, j, k;
+  check(ctx.comp && !ctx.issue && layers.length === (cut ? 2 : 1) && fields.length && fields.length <= layers.length, 'Refresh the selected stack anchors');
+  for (i=0;i<layers.length;i++) {check(layers[i].enabled && !layers[i].locked, 'Choose enabled unlocked layers');selected.push(layers[i]);}
+  var anchors=selected.slice(0); anchors.sort(function(a,b){return a.inPoint-b.inPoint;});
+  if(cut) check(Math.abs(anchors[0].outPoint-anchors[1].inPoint)<0.00001,'Select adjacent shots');
+  var step=comp.frameDuration;
+  function add(name) { defs.push('ADBE '+name); }
+  if(geometry.test(kind)) add('Geometry2');
+  else if(pixel) add('Mosaic');
+  else if(kind==='glow') add('Glo2');
+  else if(kind==='blur') add('Gaussian Blur 2');
+  else if(kind==='warp'||kind==='distortion') add('Turbulent Displace');
+  else if(kind==='lens') add('Optics Compensation');
+  else if(kind==='invert'){add('Invert');add('Offset');}
+  else check(light,'Unknown treatment');
+  if(geometry.test(kind) && versions.indexOf('ADBE%20Motion%20Blur=')>=0) add('Motion Blur');
+  var expected=versions ? versions.split(';') : [], installed=app.effects;
+  check(expected.length===defs.length,'Effect stack changed');
+  for(i=0;i<defs.length;i++){
+    var pair=expected[i].split('='), hits=0;
+    for(j=0;j<installed.length;j++) if(installed[j].matchName===defs[i] && String(installed[j].version)===decodeURIComponent(pair[1])) hits++;
+    check(decodeURIComponent(pair[0])===defs[i] && hits===1,'Installed effect version changed');
+  }
+  for(i=0;i<fields.length;i++){
+    var parts=fields[i].split(':'), id=Number(parts.shift()), start=Number(parts.shift()), side=parts.shift(),
+      target=anchors[cut && side==='in'?1:0], count=parts.length, rows=[];
+    check(!(target.adjustmentLayer && count===1),'Use One Frame on the selected adjustment layer');
+    check(target.id===id && (cut ? /^(in|out)$/.test(side) : side==='hit') && (!i || jobs[0].target!==target),'Stack target changed');
+    check(count>=1 && count<=128 && isFinite(start) && start>=0 &&
+      start*step>=target.inPoint-.000001 && (start+count)*step<=Math.min(target.outPoint,comp.duration)+.000001,'Invalid treatment interval');
+    if(cut)check(Math.abs((side==='in'?start:start+count)*step-(side==='in'?target.inPoint:target.outPoint))<.00001,'Cut changed');
+    if(/^(pixel|invert|flash)$/.test(kind))check(count===1,'Expected one frame');
+    if(kind==='burst')check(count===2||count===4||count===6,'Invalid burst');
+    for(j=0;j<count;j++){
+      var row=parts[j].split(','), limits=[100000,100000,16,16,10000,360,1000,100,1000,180,100,100,100];
+      check(row.length===limits.length,'Invalid treatment samples');
+      for(k=0;k<row.length;k++){check(row[k]!=='' && isFinite(Number(row[k])) && Math.abs(Number(row[k]))<=limits[k],'Invalid frame value');row[k]=Number(row[k]);}
+      rows.push(row);
+    }
+    for(j=0;j<defs.length;j++)check(target.property('ADBE Effect Parade').canAddProperty(defs[j]),'Effect unavailable on target');
+    jobs.push({target:target,start:start,end:start+count,rows:rows,side:side});
+  }
+  function write(p,time,value,hold) {
+    check(p && p.canVaryOverTime,'Unexpected effect parameter');
+    var vector=value instanceof Array;
+    check(vector ? (p.propertyValueType===PropertyValueType.TwoD || p.propertyValueType===PropertyValueType.TwoD_SPATIAL) :
+      p.propertyValueType===PropertyValueType.OneD,'Unexpected property type');
+    p.setValueAtTime(time,value);
+    var index=p.nearestKeyIndex(time), mode=hold?KeyframeInterpolationType.HOLD:KeyframeInterpolationType.LINEAR;
+    p.setInterpolationTypeAtKey(index,mode,mode);
+    var read=p.keyValue(index);
+    check(Math.abs(p.keyTime(index)-time)<.00001 && (vector ? Math.abs(read[0]-value[0])+Math.abs(read[1]-value[1])<.02 : Math.abs(read-value)<.02),'Native key readback failed');
+  }
+  function solid(job,name,color,adjust){
+    var l=comp.layers.addSolid(color,name,comp.width,comp.height,comp.pixelAspect,comp.duration);
+    l.adjustmentLayer=adjust;l.inPoint=job.start*step;l.outPoint=job.end*step;l.moveBefore(job.target);
+    check(l.index+1===job.target.index && Math.abs(l.inPoint/step-job.start)<.001 && Math.abs(l.outPoint/step-job.end)<.001,'Stack placement mismatch');
+    return l;
+  }
+  return function(){
+    var total=0;
+    try {
+      for(var h=0;h<jobs.length;h++){
+        var job=jobs[h], l=solid(job,'MK · '+kind+' · '+job.side,kind==='dark'?[0,0,0]:[1,1,1],!light),
+          parade=l.property('ADBE Effect Parade'), handles=[], flash=null;
+        for(i=0;i<defs.length;i++)handles.push(parade.addProperty(defs[i]).propertyIndex);
+        for(i=0;i<job.rows.length;i++){
+          var a=job.rows[i], time=(job.start+i)*step;
+          if(light)write(prop(l,'Opacity'),time,a[10],true);
+          for(j=0;j<defs.length;j++){
+            var e=parade.property(handles[j]), n=defs[j];
+            check(e.matchName===n,'Unexpected native effect');
+            function param(index,v,hold){write(e.property(n+'-'+('000'+index).slice(-4)),time,v,hold);}
+            if(n==='ADBE Geometry2'){
+              if(!i){e.property(n+'-0011').setValue(false);check(!e.property(n+'-0011').value,'Uniform scale is locked');}
+              param(2,[comp.width/2+a[0],comp.height/2+a[1]]);param(3,a[3]*100);param(4,a[2]*100);
+            } else if(n==='ADBE Motion Blur'){param(1,a[5]);param(2,a[4]);}
+            else if(n==='ADBE Mosaic'){param(1,a[6],true);param(2,Math.max(1,Math.round(a[6]*comp.height/comp.width)),true);}
+            else if(n==='ADBE Gaussian Blur 2')param(1,a[4]);
+            else if(n==='ADBE Glo2')param(4,a[7]);
+            else if(n==='ADBE Turbulent Displace')param(2,a[8]);
+            else if(n==='ADBE Optics Compensation')param(1,a[9]);
+            else if(n==='ADBE Offset')param(1,[comp.width/2+a[0],comp.height/2+a[1]]);
+            else if(n==='ADBE Invert')param(2,100-a[12]);
+          }
+          if(a[11]){
+            flash=solid({target:l,start:job.start+i,end:job.start+i+1},'MK · Flash',[1,1,1],false);
+            write(prop(flash,'Opacity'),time,a[11],true);
+          }
+          total++;
+        }
+      }
+      return kind+' · '+total+' editable frames read back';
+    } finally {
+      var active=comp.selectedLayers; for(i=0;i<active.length;i++)active[i].selected=false;
+      for(i=0;i<selected.length;i++)selected[i].selected=true;
+    }
+  };
+}
+
+// Receipts are private to this scripting engine and project. A reload safely expires them.
+var trimReceipts = {};
+function trimTask(comp, ctx, command) {
+  check(ctx.comp && !ctx.issue && comp.displayStartTime===0 && comp.numLayers<=128,'Choose a zero-origin composition of up to 128 layers');
+  var selected=comp.selectedLayers, step=comp.frameDuration, groups=[], i,j, work=0;
+  function frame(time){var f=time/step;check(Math.abs(f-Math.round(f))<.0001,'Subframe timing is protected');return Math.round(f);}
+  function inspectTree(group, signature) {
+    for(var n=1;n<=group.numProperties;n++){
+      var p=group.property(n);check(++work<=32000,'Project exceeds dependency inspection budget');
+      if(p.propertyType!==PropertyType.PROPERTY){inspectTree(p,signature);continue;}
+      check(!p.expressionEnabled && !(p.propertyValueType===PropertyValueType.LAYER_INDEX && p.value),'Layer references and expressions require manual dependency review');
+      if(!signature)continue;
+      check(!p.numKeys,'Expansion requires static footage properties');
+      if(p.propertyValueType===PropertyValueType.OneD || p.propertyValueType===PropertyValueType.TwoD ||
+        p.propertyValueType===PropertyValueType.ThreeD || p.isSpatial || p.propertyValueType===PropertyValueType.COLOR)
+        signature.push([p.matchName,p.value]);
+    }
+  }
+  check(project.numItems<=256,'Project exceeds dependency inspection budget');
+  for(i=1;i<=project.numItems;i++){
+    var item=project.item(i);
+    if(item instanceof CompItem){check(item.numLayers<=128,'Composition exceeds dependency inspection budget');
+      for(j=1;j<=item.numLayers;j++)inspectTree(item.layer(j),null);}
+  }
+  function safe(l) {
+    check(l instanceof AVLayer && l.enabled && !l.locked && !l.parent && !l.hasTrackMatte && !l.isTrackMatte &&
+      !l.timeRemapEnabled && !l.adjustmentLayer && !l.threeDLayer && !l.collapseTransformation &&
+      !l.solo && !l.guideLayer && !l.preserveTransparency && !l.motionBlur && !l.frameBlending &&
+      l.stretch===100 && l.blendingMode===BlendingMode.NORMAL && !l.property('ADBE Effect Parade').numProperties &&
+      !l.property('ADBE Mask Parade').numProperties && !l.property('ADBE Layer Styles').active,'Use independent plain 2D footage layers');
+  }
+  function stamp(l) {
+    safe(l);
+    var data=[l.id,l.source.id,l.name,l.index,l.startTime,l.inPoint,l.outPoint,l.audioEnabled,l.quality,l.label,l.comment];
+    inspectTree(l.property('ADBE Transform Group'),data);
+    return json(data);
+  }
+  function signature(w,child){
+    var data=[comp.id,w.id,child.id,stamp(w),child.duration,child.width,child.height,child.pixelAspect,child.frameRate,child.displayStartTime];
+    for(var n=1;n<=child.numLayers;n++)data.push(stamp(child.layer(n)));
+    return json(data);
+  }
+  for(i=1;i<=comp.numLayers;i++)safe(comp.layer(i));
+  if(command==='unpack'){
+    check(selected.length===1,'Select one MotionKit wrapper');
+    var wrapper=selected[0], child=wrapper.source, receipt=trimReceipts[wrapper.id];
+    check(receipt && receipt.project===project && child instanceof CompItem && child.usedIn.length===1 &&
+      receipt.signature===signature(wrapper,child),'Wrapper provenance expired or wrapper changed');
+    var uses=0;for(i=1;i<=comp.numLayers;i++)if(comp.layer(i).source===child)uses++;
+    check(uses===1,'Wrapper source is shared');
+    return function(){
+      var copy=comp.duplicate(), w=copy.layer(wrapper.index), start=w.startTime;
+      check(w.source===child,'Duplicate stack mismatch');
+      for(var n=1;n<=child.numLayers;n++){
+        var src=child.layer(n);src.copyToComp(copy);
+        var l=copy.layer(1);l.startTime=src.startTime+start;l.moveBefore(w);
+        check(l.source===src.source && frame(l.inPoint)===frame(src.inPoint+start) && frame(l.outPoint)===frame(src.outPoint+start),'Expanded layer timing mismatch');
+      }
+      w.remove();check(copy.numLayers===comp.numLayers-1+child.numLayers,'Duplicate layer count mismatch');
+      return 'Expanded in duplicate · '+copy.name;
+    };
+  }
+  check(selected.length && selected.length<=64,'Select 1–64 footage layers');
+  var sorted=selected.slice(0); sorted.sort(function(a,b){return a.index-b.index;});
+  for(i=0;i<sorted.length;i++){
+    var l=sorted[i];check(l.source instanceof FootageItem && !l.source.footageMissing,'Choose available footage');
+    var entry={layer:l,start:frame(l.startTime),first:frame(l.inPoint),end:frame(l.outPoint),source:l.source.id};
+    check(entry.first>=0 && entry.end<=frame(comp.duration) && entry.first<entry.end,'Invalid visible range');
+    if(!i || command==='trimEach')groups.push([]);
+    else check(l.index===sorted[i-1].index+1,'Select contiguous layers');
+    groups[groups.length-1].push(entry);
+  }
+  return function(){
+    for(var g=groups.length-1;g>=0;g--){
+      var list=groups[g], indices=[],first=list[0].first,end=list[0].end,top=list[0].layer.index;
+      for(var n=0;n<list.length;n++){indices.push(list[n].layer.index);first=Math.min(first,list[n].first);end=Math.max(end,list[n].end);}
+      var base=list[0].layer.name+' · Trim', name=base, suffix=2, names={};
+      for(n=1;n<=project.numItems;n++)names['#'+project.item(n).name]=true;
+      while(names['#'+name])name=base+' '+suffix++;
+      var child=comp.layers.precompose(indices,name,true),w=comp.layer(top);
+      check(w.source===child && child.numLayers===list.length,'Wrapper identity mismatch');
+      for(n=0;n<list.length;n++){
+        var sub=child.layer(n+1), old=list[n];check(sub.source.id===old.source,'Child order mismatch');
+        sub.startTime=(old.start-first)*step;
+        check(frame(sub.inPoint)===old.first-first && frame(sub.outPoint)===old.end-first,'Child source offset mismatch');
+      }
+      child.duration=(end-first)*step;w.startTime=first*step;w.inPoint=first*step;w.outPoint=end*step;
+      check(frame(w.startTime)===first && frame(w.inPoint)===first && frame(w.outPoint)===end,'Wrapper range mismatch');
+      try{trimReceipts[w.id]={project:project,signature:signature(w,child)};}catch(animated){/* Animated children can be trimmed but cannot be expanded. */}
+    }
+    return groups.length+' trimmed wrappers · timings read back';
+  };
+}
+
+function addWordAnimation(layer,b,p,step) {
+  var words=b.text.match(/\S+/g), anim=layer.property('ADBE Text Properties').property('ADBE Text Animators').addProperty('ADBE Text Animator');
+  anim.name='MK · '+p.animator;
+  var props=anim.property('ADBE Text Animator Properties'), punch=p.animator==='Word punch', karaoke=p.animator==='Karaoke',
+    property=props.addProperty(punch?'ADBE Text Scale 3D':karaoke?'ADBE Text Fill Color':'ADBE Text Blur');
+  if(punch)property.setValue(property.value.length===3?[130,130,100]:[130,130]);
+  else if(karaoke)property.setValue(rgb(p.color));
+  else property.setValue([18,18]);
+  var selector=anim.property('ADBE Text Selectors').addProperty('ADBE Text Selector'),
+    adv=selector.property('ADBE Text Range Advanced');
+  adv.property('ADBE Text Range Units').setValue(2);
+  adv.property('ADBE Text Range Type2').setValue(3);
+  var first=selector.property('ADBE Text Index Start'),last=selector.property('ADBE Text Index End'),
+    gap=p.wordStep*step;
+  function key(prop,t,value,hold){
+    prop.setValueAtTime(t,value);
+    var n=prop.nearestKeyIndex(t),mode=hold?KeyframeInterpolationType.HOLD:KeyframeInterpolationType.LINEAR;
+    prop.setInterpolationTypeAtKey(n,mode,mode);
+    check(prop.keyValue(n)===value,'Word selector readback mismatch');
+  }
+  if(!punch&&!karaoke){
+    last.setValue(words.length);key(first,b.from,0,false);key(first,b.from+words.length*gap,words.length,false);
+  }else{
+    for(var i=0;i<words.length;i++){
+      key(last,b.from+i*gap,i+1,true);key(first,b.from+i*gap,i,true);
+    }
+    key(first,b.from+words.length*gap,words.length,true);
+  }
+  check(layer.property('ADBE Text Properties').property('ADBE Text Document').value.text===b.text,'Source text changed');
+}
+
+function paletteTask(comp,ctx,raw){
+  check(ctx.comp && !ctx.issue && /^(props|solids):#[0-9a-f]{6}$/i.test(raw),'Select a color target and refresh');
+  var rgbValue=rgb(raw.split(':')[1]), solids=raw.indexOf('solids:')===0, layers=comp.selectedLayers, jobs=[], i,j;
+  check(layers.length && layers.length<=64,'Choose 1–64 unlocked layers');
+  function add(p){
+    for(var k=0;k<jobs.length;k++)if(jobs[k]===p)return;
+    check(p.propertyValueType===PropertyValueType.COLOR && !p.expression && !p.numKeys && p.value.length===4,
+      'Select static RGBA fill, stroke or color controls');
+    check(jobs.length<96,'Reduce selected color properties');jobs.push(p);
+  }
+  for(i=0;i<layers.length;i++){
+    if(solids){check(layers[i].source instanceof FootageItem && layers[i].source.mainSource instanceof SolidSource,'Select solid layers only');jobs.push(layers[i]);}
+    else for(j=0;j<layers[i].selectedProperties.length;j++)add(layers[i].selectedProperties[j]);
+  }
+  check(jobs.length,'Select color properties in the timeline');
+  return function(){
+    for(i=0;i<jobs.length;i++){
+      var target=jobs[i], source, read, alpha;
+      if(solids){
+        source=target.source;
+        var copy=comp.layers.addSolid(rgbValue,source.name+' · Swatch',source.width,source.height,source.pixelAspect,comp.duration);
+        try{target.replaceSource(copy.source,false);check(target.source!==source,'Solid source replacement failed');}
+        finally{copy.remove();}
+        read=target.source.mainSource.color;
+      }else{
+        alpha=target.value[3];target.setValue([rgbValue[0],rgbValue[1],rgbValue[2],alpha]);read=target.value;
+        check(Math.abs(read[3]-alpha)<.0001,'Color alpha changed');
+      }
+      for(j=0;j<3;j++)check(Math.abs(read[j]-rgbValue[j])<.005,'Color readback mismatch');
+    }
+    return jobs.length+' colors read back';
+  };
+}

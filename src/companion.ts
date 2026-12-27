@@ -48,19 +48,24 @@ let key = ''
 export async function request<T = Session>(op: string, values: Values = {}, pair?: string): Promise<T> {
   const token = (pair ?? key).trim()
   if (!/^[A-F0-9-]{72}$/.test(token)) throw Error('Paste the session key printed by MotionKit')
-  let response
+  const controller=new AbortController()
+  // Folder pickers remain under the owner’s control until they close the dialog.
+  const timer=op==='pick'?undefined:setTimeout(()=>controller.abort(),30000)
+  let response, data
   try {
     response = await fetch('http://127.0.0.1:43871/v1', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ op, ...values }),
+      signal:controller.signal,
       redirect: 'error',
       credentials: 'omit',
     })
+    data=await response.json()
   } catch {
+    if(controller.signal.aborted)throw Error('Companion reply timed out. Inspect jobs and refresh before retrying.')
     throw Error('Companion unavailable. Start motionkit and pair again.')
-  }
-  const data = await response.json()
+  } finally {clearTimeout(timer)}
   if (!response.ok)
     throw Error(data.error || 'Connection rejected. Check the session key and allowed origin.')
   if (pair) key = token
@@ -68,4 +73,22 @@ export async function request<T = Session>(op: string, values: Values = {}, pair
 }
 export function unpair() {
   key = ''
+}
+
+export function audioJob(
+  task: 'Dialogue' | 'Music',
+  source: string,
+  roles: ('music' | 'dialogue')[],
+): Values {
+  if (
+    !['Dialogue', 'Music'].includes(task) ||
+    !source ||
+    source.includes(',') ||
+    !roles.length ||
+    roles.length > 8 ||
+    roles.some((r) => r !== 'music' && r !== 'dialogue') ||
+    roles.includes('dialogue') !== (task === 'Dialogue')
+  )
+    throw Error('Invalid stem or channel roles')
+  return { task, ids: source, roles: roles.join(',') }
 }

@@ -1,26 +1,62 @@
+import { trimPlan } from '../hosts/cep/editing.ts'
 import { Figma } from './figma.tsx'
-import { useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Curve } from './contracts.ts'
 import { anchors, commands, named, num } from './core.ts'
-import { clamp, curves, ease, easings, random } from './math.ts'
+import { clamp, curves, curveFamilies,graphPreview, ease, easings, random } from './math.ts'
 import { capability } from './capabilities.ts'
-import { native, draw, open, params, prefs, state as s, update } from './state.ts'
-import { B, Fields, NumberBox, Section, Select, Tabs, Text } from './ui.tsx'
+import { ownerCandidate, go, toggle, native, draw, open, params, prefs, state as s, update } from './state.ts'
+import { B, Fields, NumberBox, Section, Select, Text } from './ui.tsx'
 import { Player } from './player.tsx'
 import { photo } from './mock.ts'
 const keys = ['X1', 'Y1', 'X2', 'Y2']
+const miniatures=Object.fromEntries(easings.map(n=>[n,Array.from({length:41},(_,i)=>i+','+(26-ease(i/40,n)*20)).join(' ')]))
 let clipboard = ''
-function Editor() {
+function Families({seconds,choose}:{seconds:number;choose:(curve:Curve)=>void}){
+  const [query,search]=useState(''),[family,select]=useState('Slow drift')
+  const names=[...Object.keys(curveFamilies),'Double hit','Damped settle','Stepped hold'].filter(n=>n.toLowerCase().includes(query.toLowerCase()))
+  const name=names.includes(family)?family:names[0]
+  const preview=name?graphPreview(name,seconds,1):null
+  return <details><summary>Curve families</summary><div class="stack pad">
+    <Text label="Find curve family" value={query} on={search}/>
+    {preview?<><Select label="Family" items={names} value={name} on={select}/>
+      <svg class="samples" viewBox="0 0 160 70" role="img" aria-label={name+' value against time'}>
+      <polyline fill="none" stroke="currentColor" stroke-width="2" points={preview.points.map(p=>(4+p.seconds/seconds*152)+','+(56-p.value*44)).join(' ')}/></svg>
+      <small>{preview.addedKeys?'Sample plan · '+preview.addedKeys+' interior keys · preview only':'Cubic · 0 additional keys'} · {seconds.toFixed(2)} s</small>
+      {curveFamilies[name]&&<B on={()=>choose(curveFamilies[name])}>Use these handles</B>}
+    </>:<small>No matching curve families</small>}
+  </div></details>
+}
+export function CurveEditor() {
   const p = params('Curve editor'),
     c = keys.map((k) => +p[k]) as Curve
   const mode = String(p.ease),
     procedural = ['Spring', 'Bounce', 'Elastic'].includes(mode)
   const [value, set] = useState(''),
-    drag = useRef(-1)
+    drag = useRef(-1),frame=useRef(0)
+  const [,redraw]=useState(0)
+  useEffect(()=>()=>cancelAnimationFrame(frame.current),[])
+  const draft=useRef('')
+  function persistCurve(){
+    const raw=JSON.stringify(p)
+    if(draft.current!==raw){
+      try{sessionStorage.setItem('motionkit.curve.draft',raw);draft.current=raw}catch{}
+    }
+  }
+  useEffect(()=>{if(drag.current<0)persistCurve()})
+  function finish(){
+    if(drag.current<0)return
+    drag.current=-1
+    cancelAnimationFrame(frame.current)
+    frame.current=0
+    persistCurve()
+    draw()
+  }
   function put(a: number[], name = 'Custom') {
     keys.forEach((k, i) => (p[k] = +a[i].toFixed(3)))
     p.ease = name
-    draw()
+    if(drag.current<0)draw()
+    else if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;redraw(v=>v+1)})
   }
   function point(i: number, x: number, y: number) {
     c[i] = clamp(x)
@@ -32,16 +68,17 @@ function Editor() {
   function at(t: number) {
     return p.reverse === 'On' ? 1 - ease(1 - t, mode, c) : ease(t, mode, c)
   }
-  const path = Array.from(
-    { length: 101 },
-    (_, i) => (i ? 'L' : 'M') + (20 + i * 2.6) + ' ' + y(at(i / 100)),
-  ).join('')
+  const values = Array.from({length:101},(_,i)=>at(i/100))
+  const path = values.map((value,i)=>(i?'L':'M')+(20+i*2.6)+' '+y(value)).join('')
+  const speeds = values.slice(1).map((value,i)=>100*(value-values[i]))
+  const peak = Math.max(1,...speeds),low = Math.min(0,...speeds)
+  const speedY = (v:number)=>6+80*(peak-v)/(peak-low)
   const reversed = p.reverse === 'On'
   return (
     <div class="split">
       <div class="pad stack">
-        <div class="row">
-          <h1>Curve editor</h1>
+        <div class="row curve-title">
+          <h1>Value · time</h1>
           <B
             i="Reverse"
             active={reversed}
@@ -56,7 +93,7 @@ function Editor() {
             i="Reset"
             t="Reset curve"
             on={() => {
-              Object.assign(p, named('Curve editor').defaults)
+              Object.assign(p, named('Curve editor').defaults);s.side='Both'
               draw()
             }}
           />
@@ -82,8 +119,8 @@ function Editor() {
                       0.5 + (100 - ((e.clientY - r.y) / r.height) * 200) / scale,
                     )
                   }}
-                  onLostPointerCapture={() => (drag.current = -1)}
-                  onPointerUp={() => (drag.current = -1)}
+                  onLostPointerCapture={finish}
+                  onPointerUp={finish} onPointerCancel={finish}
                 >
                   <g stroke="#343434">
                     {Array.from({ length: 11 }, (_, i) => (
@@ -191,7 +228,27 @@ function Editor() {
             </small>
           </>
         )}
+        {s.activeRecipe&&<B on={()=>go('Edit')}>Return to {s.activeRecipe}</B>}
+        {!procedural && <details><summary>Speed graph &amp; influence</summary>
+          <svg viewBox="0 0 260 92" class="velocity" aria-label="Normalized velocity over time">
+            <path d={'M0 '+speedY(0)+'H260'} stroke="var(--sub)"/>
+            <polyline fill="none" stroke="var(--accent)" stroke-width="1.8"
+              points={speeds.map((v,i)=>i*260/99+','+speedY(v)).join(' ')}/>
+          </svg>
+          <small>Peak velocity {peak.toFixed(2)}× the interval average</small>
+          {[0,2].map(i=>{
+            const x=Math.max(.001,i?1-c[2]:c[0]),y=i?1-c[3]:c[1],side=i?'Incoming':'Outgoing'
+            return <div class="stack pad">
+              <NumberBox f={num(side+' influence (%)',50,.1,100,.1)} value={100*x} on={v=>point(i,i?1-v/100:v/100,c[i+1])}/>
+              <NumberBox f={num(side+' velocity',0,-1000,2000,.01)} value={+(y/x).toFixed(3)} on={v=>point(i,i?1-x:x,i?1-v*x:v*x)}/>
+            </div>
+          })}
+          <B on={()=>put([c[0],c[1],1-c[0],1-c[1]])}>Mirror outgoing handle</B>
+        </details>}
         <Section title="Easing">
+          <Select label="Selected key sides" items={['Both','Incoming','Outgoing']} value={s.side} on={v=>{s.side=v;draw()}}/>
+          {s.side!=='Both' && <small>{ownerCandidate?'Owner candidate':'Preview only'} · preserve the opposite key side. The graph approximates value over time.</small>}
+          <Families seconds={Number(p.duration)} choose={a=>{p.reverse='Off';put(a)}}/>
           <div class="eases">
             {easings.map((n) => (
               <B
@@ -206,10 +263,7 @@ function Editor() {
                     fill="none"
                     stroke="currentColor"
                     stroke-width="2"
-                    points={Array.from(
-                      { length: 41 },
-                      (_, i) => i + ',' + (26 - ease(i / 40, n) * 20),
-                    ).join(' ')}
+                    points={miniatures[n]}
                   />
                 </svg>
                 {n}
@@ -221,7 +275,7 @@ function Editor() {
               <Fields
                 fields={named('Curve editor').fields}
                 p={p}
-                skip={['ease', 'duration', 'reverse']}
+                skip={['ease', 'duration', 'reverse','side']}
                 change={(k, v) => {
                   p[k] = v
                   p.ease = 'Custom'
@@ -279,20 +333,43 @@ function Editor() {
           )}
           {prefs.saved
             .filter((x) => x.actions.length === 1 && x.actions[0].id === 'curve.curve-editor')
-            .map((x) => (
-              <B
-                on={() => {
-                  Object.assign(p, x.actions[0].params)
-                  draw()
-                }}
-              >
-                {x.name}
-              </B>
-            ))}
+            .sort((a,b)=>Number(prefs.pins.includes(b.name))-Number(prefs.pins.includes(a.name)))
+            .map(x=>{
+              const saved=x.actions[0].params,mode=String(saved.ease),c=keys.map(k=>Number(saved[k])) as Curve
+              const points=Array.from({length:33},(_,i)=>i+','+(24-20*ease(i/32,mode,c))).join(' ')
+              return <div class="row"><B on={()=>{Object.assign(p,saved);s.side=String(saved.side||'Both');draw()}}>
+                <svg width="36" height="26" viewBox="0 0 32 28"><polyline fill="none" stroke="currentColor" points={points}/></svg>{x.name}</B>
+                <B i="Pin" t={'Favorite '+x.name} active={prefs.pins.includes(x.name)} on={()=>toggle(prefs.pins,x.name)}/></div>
+            })}
         </Section>
       </div>
     </div>
   )
+}
+function TrimPreview() {
+  const ctx=native?.context
+  const spans=native?ctx?.spans||[]:[{id:1,index:1,name:'A',start:24,end:72,offset:17,protectedLayer:false},{id:2,index:2,name:'B',start:60,end:96,offset:60,protectedLayer:false}]
+  const layers=spans.map(l=>({...l,source:l.id,in:l.start,out:l.end,start:l.offset,keys:[],references:[],hazards:l.protectedLayer?['protected layer']:[],footageOnly:false}))
+  let plans:ReturnType<typeof trimPlan>=[],reason=''
+  if(s.trim!=='Legacy'&&s.trim!=='Expand eligibility'){
+    try{if(native&&(ctx?.issue||!ctx?.comp))throw Error(ctx?.issue||'Open a composition and refresh')
+      plans=trimPlan({id:1,width:ctx?.comp?.width||1080,height:ctx?.comp?.height||1920,aspect:1,origin:0,
+        fps:ctx?.comp?.fps||25,frames:ctx?.comp?Math.round(ctx.comp.duration*ctx.comp.fps):100,layers,names:[]},layers.map(l=>l.id),s.trim==='Grouped trim'?'group':'individual')
+    }catch(e){reason=e instanceof Error?e.message:'Unavailable timing plan'}
+  }
+  return <>
+    <Select label="Pre-compose mode" items={['Legacy','Grouped trim','Individual trim','Expand eligibility']} value={s.trim} on={v=>{s.trim=v;draw()}}/>
+    {s.trim==='Expand eligibility'?<small>{ownerCandidate?'Apply checks the session receipt, source usage and unchanged wrapper before expanding in a duplicate parent.':'Ineligible · no verified wrapper provenance.'}</small>:s.trim!=='Legacy' && <div class="stack">
+      <small>{native?'Selected layer timing':'Demo timing'} · end frames exclusive</small>
+      {reason && <span>{reason}</span>}
+      {plans.map(plan=><div class="stack interval"><strong>{plan.name} [{plan.start}, {plan.end})</strong>
+        <span>{plan.duration} frames · stack position {plan.index}</span>
+        {plan.children.map(l=>{const original=spans.find(v=>v.id===l.id)!
+          return <small>{original.name} [{original.start}, {original.end}) → child [{l.in}, {l.out}) · source offset {l.start}</small>})}
+      </div>)}
+      <small>{ownerCandidate?'Apply checks dependencies and verifies source offsets.':'Timing plan only. Existing comp names and external dependencies require host preflight.'}</small>
+    </div>}
+  </>
 }
 function Quick({ name }: { name: string }) {
   const p = params(name),
@@ -410,6 +487,7 @@ function Quick({ name }: { name: string }) {
         />
       </div>
       <Section title="Parameters">
+        {name==='Precompose' && <TrimPreview/>}
         {name === 'Anchor point' ? (
           <div class="anchors">
             {anchors.map((n) => (
@@ -436,15 +514,7 @@ function Quick({ name }: { name: string }) {
 export function Motion() {
   return (
     <>
-      <div class="pad stack">
-        <Tabs
-          items={['Motion', 'Figma']}
-          value={s.studio}
-          on={(v) => {
-            s.studio = v
-            draw()
-          }}
-        />
+      <div class="pad stack studio">
         {s.studio === 'Motion' && (
           <Select
             label="Motion tool"
@@ -457,7 +527,7 @@ export function Motion() {
       {s.studio === 'Figma' ? (
         <Figma />
       ) : s.motion === 'Curve editor' ? (
-        <Editor />
+        <CurveEditor />
       ) : (
         <Quick name={s.motion} />
       )}

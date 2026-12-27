@@ -16,7 +16,7 @@ try {
     const clicks = await page.evaluate(async () => {
       const values = []
       for (let j = 0; j < 10; j++)
-        for (const el of document.querySelectorAll('nav button:not(.more)')) {
+        for (const el of document.querySelectorAll('.mk-tabs button')) {
           const start = performance.now()
           el.click()
           await new Promise(requestAnimationFrame)
@@ -35,7 +35,8 @@ try {
   const after = await metrics()
   // Playback uses explicit preview data. The disconnected CEP package has no media.
   await page.goto('http://127.0.0.1:5173/')
-  await page.click('.navReels')
+  await page.click('button[aria-label="Settings"]')
+      await page.locator('.mk-settings-studios').getByRole('button',{name:'Reels',exact:true}).click()
   await page.click('[title=Play]')
   const samples = await page.evaluate(async () => {
     let changes = 0,

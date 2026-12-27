@@ -1,26 +1,31 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <style>
       body {
         background-color: #191919;
         color: #f0f0f0;
-        padding: 12px;
+        margin: 0; padding: 8px; font: 12px system-ui; overflow-wrap: anywhere;
         overflow: auto;
       }
       .brand {
-        color: #c6f64a;
+        color: #9bc2ff;
         font-size: 15px;
         font-weight: bold;
       }
       .bar {
         height: 6px;
-        background-color: #c6f64a;
+        background-color: #9bc2ff;
         margin-bottom: 5px;
       }
       .row {
         margin-bottom: 9px;
       }
+      label,sp-textfield {display:block;max-width:100%;margin:4px 0}
+      sp-button {max-width:100%;margin:2px}
+      #commands sp-button {display:block}
+      .brand {margin:6px 0}
+      [role=status] {margin:4px 0}
     </style>
   </head>
   <body>
@@ -31,16 +36,45 @@
     <sp-button id="bin">New bin</sp-button>
     <sp-button id="import">Import media</sp-button>
     <sp-button id="marker">Mark playhead</sp-button></div>
-    <div class="row">
+    <div id="sections" aria-label="Panel sections"></div>
+    <div class="row" id="Media">
       <div class="brand">Media dock</div>
       <sp-textfield id="sessionKey" type="password" placeholder="Companion session key"></sp-textfield>
       <sp-button id="pair">Connect</sp-button>
       <sp-button id="rescan">Refresh jobs</sp-button>
       <div id="mediaStatus" role="status">Start motionkit to pair. Editing works offline.</div>
+      <label>Channel roles in source order <sp-textfield id="roles" value="dialogue" placeholder="dialogue,music"></sp-textfield></label>
       <div id="mediaControls"></div>
       <div id="jobList"></div>
     </div>
-    <div class="row">Smart reel planner · 6 photos</div>
+    <div class="row" id="Commands">
+      <div class="brand">Commands</div>
+      <sp-textfield id="search" placeholder="Search Premiere commands" aria-label="Search Premiere commands"></sp-textfield>
+      <div id="commands"></div>
+    </div>
+    <div class="row" id="Review">
+      <div class="brand">Source review</div>
+      <label>Source review fps <sp-textfield id="reviewRate" value="25"></sp-textfield></label>
+      <div id="reviewStatus" role="status">Choose one stem, queue Dialogue or Music, then refresh jobs.</div>
+      <div id="reviewSummary" role="status"></div>
+      <div id="beatControls">
+        <label>Onset threshold <sp-textfield id="threshold" value="300"></sp-textfield></label>
+        <label>Spacing (ms) <sp-textfield id="spacing" value="150"></sp-textfield></label>
+        <label>Grid BPM override <sp-textfield id="bpm" placeholder="Automatic"></sp-textfield></label>
+        <label>Phase (ms) <sp-textfield id="phase" value="0"></sp-textfield></label>
+        <label>Subdivision <sp-textfield id="subdivision" value="1"></sp-textfield></label>
+        <sp-checkbox id="bass" checked>Bass</sp-checkbox><sp-checkbox id="treble" checked>Treble</sp-checkbox>
+      </div><div id="candidate"></div><div id="reviewActions"></div>
+      <label>Timed words JSON <sp-textfield multiline id="wordsInput" placeholder='[{"text":"आज","startMs":0,"endMs":400}]'></sp-textfield></label>
+      <sp-button id="loadWords">Load timed words</sp-button>
+      <div id="wordOriginal"></div><div id="cuePreview"></div>
+      <label>Words in correction <sp-textfield id="phraseLength" value="1"></sp-textfield></label>
+      <sp-textfield id="spelling" placeholder="Corrected spelling"></sp-textfield>
+      <sp-button id="lockWord">Lock spelling</sp-button><sp-button id="nextWord">Next word</sp-button>
+      <sp-checkbox id="retainReview">Recover this draft locally after reload</sp-checkbox>
+      <sp-button id="closeReview">Close review</sp-button>
+    </div>
+    <div id="Reels"><div class="row">Smart reel planner · 6 photos</div>
     <sp-button id="style">Next style</sp-button>
     <sp-button id="length">Change length</sp-button>
     <div class="row" id="title"></div>
@@ -51,6 +85,7 @@
     <sp-button id="assemble">Create new sequence</sp-button>
     <div>Creation and import are separate from any undoable edits.</div>
     <div id="unsupported"></div></div>
+    </div>
     <script src="./panel.js"></script>
   </body>
 </html>

@@ -1,5 +1,7 @@
 # Phase 2A entry audit
 
+Historical snapshot. Phase 2B added scoped Swift processing, review and conversion, CEP diagnostics and imports, and UXP companion controls. Adobe execution remains unverified. Browser Media and Doctor retain simulations.
+
 All 79 commands started MOCK_ONLY for native output. No host mutation handlers. The matrix records current coverage.
 
 | Surface | Existing behavior | Integration gap |
