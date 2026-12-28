@@ -2402,7 +2402,10 @@ body,
 
 /* Beat Marker Collapsible Panel inside Audio */
 .mk-beat-panel {
-  margin-top: 10px;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
   background: var(--card);
   border: 1px solid var(--line-soft);
   border-radius: 3px;
@@ -2605,4 +2608,19 @@ button.primary {
 button.primary:hover:not(:disabled) {
   background: var(--hot);
   color: #ffffff;
+}
+.mk-render {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  background-size: 500% 500%;
+}
+.mk-card.is-unavailable .mk-card-title { color: var(--warn, #edb16a); }
+.mk-card.is-unavailable .mk-stage::after {
+  content: 'Plug-in unavailable';
+  position: absolute;
+  inset: auto 0 0;
+  padding: 3px;
+  background: #121212ed;
+  font-size: 11px;
 }

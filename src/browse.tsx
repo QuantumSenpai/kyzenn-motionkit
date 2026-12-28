@@ -28,7 +28,7 @@ import {
   update,
 } from './state.ts'
 import { B, NumberBox, Select, Text } from './ui.tsx'
-import { request, running, type FileEntry } from './companion.ts'
+import { analyzeSelection } from './selected-audio.ts'
 import { beatSamples } from './rhythm.ts'
 
 function ownerGate(requireComp = true) {
@@ -44,7 +44,7 @@ export function isPluginAvailable(item: CatalogItem): boolean {
   if (!item.pluginMatch) return true
   if (!native) return true
   const inv = native.context.effects || []
-  return inv.filter((e) => e.matchName === item.pluginMatch && e.version).length === 1
+  return (studio[item.id]?.plugins ?? [item.pluginMatch]).every(id=>inv.filter(e=>e.matchName===id && e.version).length===1)
 }
 
 export async function runQuickTool(toolId: string, note: (msg: string) => void, pixelMotion = false) {
@@ -201,9 +201,9 @@ function FolderGlyph({ icon, open }: { icon: FolderNode['icon']; open?: boolean 
   )
 }
 
-function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
+export function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
   const [cfg, setCfg] = useState({
-    scope: 'Layer',
+    scope: 'Composition',
     area: 'Entire layer',
     sensitivity: 75,
     spacing: 110,
@@ -213,6 +213,9 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
     label: 9,
     prefix: 'Beat',
   })
+  const [notice,setNotice]=useState('')
+  const active=useRef(false)
+  function message(text:string){setNotice(text);onMessage(text)}
   const [progress, report] = useState(-1)
   const cancel = useRef(false)
   useEffect(() => () => { cancel.current = true }, [])
@@ -220,10 +223,13 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
 
   async function run(op: string) {
     if (!native) {
-      onMessage(`Beat markers (${op}) · ready in After Effects with companion`)
+      message(`Beat markers (${op}) · select a layer in After Effects`)
       return
     }
-    if (busy || native.writing) return
+    if (active.current || native.writing) return
+    active.current=true
+    cancel.current=false
+    if(op==='detect'){report(0);message('Reading AE selection…')}
     let packet = op + '|' + cfg.scope
     try {
       if (ownerGate(false)) throw Error(ownerGate(false))
@@ -231,39 +237,23 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
       if (ownerGate(true)) throw Error(ownerGate(true))
       if (op === 'detect') {
         const { token, audioPath } = native.context
-        if (!audioPath) throw Error('Select one original audio file in After Effects')
-        cancel.current = false
-        report(0)
-        onMessage('Finding selected audio file…')
-        const files = (await request<{ assets: FileEntry[] }>('list')).assets
-        const file = files.find((f) => f.path === audioPath)
-        if (!file) throw Error('Choose the selected file’s folder in Media')
-        if (cancel.current) return
-        const response = await request('queue', { task: 'Music', roles: 'auto', ids: file.id })
-        let job = response.ledger.jobs.at(-1)!
-        if (job.source !== file.id || job.task !== 'Music') throw Error('Job identity mismatch')
-        const id = job.id
-        while (running(job)) {
-          if (cancel.current) {
-            await request('cancel', { id })
-            onMessage('Cancelled beat detection')
-            return
-          }
-          onMessage('Detecting beats…')
-          report(job.progress)
-          await new Promise((r) => setTimeout(r, 450))
-          job = (await request('status')).ledger.jobs.find((j) => j.id === id)!
-          if (!job || job.source !== file.id) throw Error('Job missing or source changed')
-        }
-        if (cancel.current) {
-          onMessage('Cancelled')
-          return
-        }
-        if (token !== native.context.token) throw Error('Selection changed during beat analysis')
-        if (job.state !== 'Completed') throw Error(job.detail || job.state)
+        if (!audioPath) throw Error(native.context.audioIssue || 'Select one unlocked song, video or precomp with audio')
+        let started=performance.now(),lastStage=''
+        const job=await analyzeSelection(native.context,(percent,stage)=>{
+          if(stage!==lastStage){lastStage=stage;started=performance.now()}
+          const elapsed=(performance.now()-started)/1000
+          const eta=percent>0 && elapsed>1 && stage==='Analyzing waveform' ? ' · ~'+Math.ceil(elapsed*(100-percent)/percent)+' s left' : ''
+          report(Math.floor(percent))
+          message(stage+' · '+Math.floor(percent)+'%'+eta)
+        },()=>cancel.current)
+        if(cancel.current)throw Error('Beat detection cancelled')
+        if(token!==native.context.token)throw Error('Selection changed during analysis. Select the song and try again.')
+        message('Detecting beats…')
+        await new Promise(resolve=>setTimeout(resolve,20))
+        if(cancel.current)throw Error('Beat detection cancelled')
         const beats = beatSamples(job, cfg.sensitivity, cfg.spacing, cfg.mode === 'Strong beats only', cfg.bass)
         if (!beats.length) {
-          onMessage('No beats found at this sensitivity')
+          message('No beats found at this sensitivity')
           return
         }
         packet +=
@@ -277,20 +267,31 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
             beats.join(','),
           ].join('|')
       }
-      onMessage(await native.service('beats', packet, op !== 'detect'))
+      if(op==='detect'){report(101);message('Writing '+cfg.scope.toLowerCase()+' markers…')}
+      message(await native.service('beats', packet, true))
     } catch (e) {
-      onMessage(e instanceof Error ? e.message : String(e))
+      message(e instanceof Error ? e.message : String(e))
     } finally {
+      active.current=false
       report(-1)
     }
   }
 
   const panel = (
-    <details class="mk-beat-panel" open={busy || undefined}>
-      <summary>Beat Marker Options &amp; Companion Analysis</summary>
+    <div class="mk-beat-panel">
+      <div class="row">
+        <B primary disabled={busy || !!ownerGate(false)} on={()=>void run('detect')}>Mark beats</B>
+        <Select label="Markers" items={['Layer','Composition']} value={cfg.scope} on={scope=>setCfg({...cfg,scope})}/>
+      </div>
+      <small role="status">{notice || native?.context.audioIssue || 'Select a song, video or audio precomp.'}</small>
+      {busy && <div class="row">
+        <progress class="grow" value={progress>0 && progress<=100?progress:undefined} max={100} />
+        {progress<=100 && <B on={()=>{cancel.current=true}}>Cancel</B>}
+      </div>}
+      <details>
+      <summary>Beat options</summary>
       <div class="mk-beat-body">
         <div class="mk-edit-grid">
-          <Select label="Markers" items={['Layer', 'Composition']} value={cfg.scope} on={(scope) => setCfg({ ...cfg, scope })} />
           <Select label="Analyze" items={['Entire layer', 'Work area']} value={cfg.area} on={(area) => setCfg({ ...cfg, area })} />
           <Select label="Peaks" items={['All detected beats', 'Strong beats only']} value={cfg.mode} on={(mode) => setCfg({ ...cfg, mode })} />
           <NumberBox f={num('Sensitivity', 75, 0, 100, 1)} value={cfg.sensitivity} on={(sensitivity) => setCfg({ ...cfg, sensitivity })} />
@@ -303,31 +304,24 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
           <input type="checkbox" checked={cfg.bass} onChange={() => setCfg({ ...cfg, bass: !cfg.bass })} />
           Bass-focused onset detection
         </label>
-        {busy ? (
-          <div class="row">
-            <progress value={progress} max={100} />
-            <B on={() => { cancel.current = true }}>Cancel</B>
-          </div>
-        ) : (
+        {!busy && (
           <div class="mk-action-row">
-            <B primary disabled={!!ownerGate(false)} on={() => void run('detect')}>
-              Detect Beats
-            </B>
             <B disabled={!!ownerGate(false)} on={() => void run('previous')}>Prev</B>
             <B disabled={!!ownerGate(false)} on={() => void run('next')}>Next</B>
             <B disabled={!!ownerGate(false)} on={() => void run('clear')}>Clear</B>
           </div>
         )}
       </div>
-    </details>
+      </details>
+    </div>
   )
-  return {panel,run}
+  return {panel,run,busy}
 }
 
 export async function applyCatalogItem(
   item: CatalogItem,
   note: (msg: string) => void,
-  opts?: { exit?: boolean; browse?: boolean },
+  opts?: { exit?: boolean; browse?: boolean; replace?:boolean },
 ) {
   function finish(message: string) { update(message); note(s.message) }
   recent(prefs.recentStudio, item.id)
@@ -382,7 +376,7 @@ export async function applyCatalogItem(
     const isHit = item.kind === 'one-framer'
     const appliedOpts: Options = {
       ...base,
-      frames: isHit ? 1 : opts?.browse && prefs.defaultDuration ? prefs.defaultDuration : base.frames,
+      frames: isHit || studio[item.studioName].group==='Color Correction' ? base.frames : opts?.browse && prefs.defaultDuration ? prefs.defaultDuration : base.frames,
       gain: opts?.browse ? +(base.gain * (prefs.defaultStrength / 100)).toFixed(3) : base.gain,
       reverse: opts?.exit !== undefined ? opts.exit : base.reverse,
     }
@@ -406,11 +400,11 @@ export async function applyCatalogItem(
       return
     }
     if (!isPluginAvailable(item)) {
-      finish(item.name + ' · plugin not detected in After Effects')
+      finish((studio[item.id]?.plugins ?? [item.pluginMatch]).join(' + ') + ' · missing or incompatible in AE')
       return
     }
     try {
-      finish(await native.service('studio', studioPacket(item.studioName, appliedOpts, anchor, native.context.comp!.width/native.context.comp!.height), true))
+      finish(await native.service('studio', (opts?.replace?'replace|':'')+studioPacket(item.studioName, appliedOpts, anchor, native.context.comp!.width/native.context.comp!.height), true))
     } catch (e) {
       finish(e instanceof Error ? e.message : String(e))
     }
@@ -673,7 +667,7 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
           {s.folderId === 'transitions' && !s.browserSearch && !s.favOnly && !s.replaceMode && (
             <div class="mk-ramp">
               <div class="wrap">
-                <small>Full clips · 600% → 40% → 600%</small>
+                <small>Native Time Remap · 600% → 40% → 600%</small>
                 <label title="Enables frame blending for the composition and Pixel Motion on these layers. Slower to render.">
                   <input type="checkbox" checked={pixelMotion} onChange={() => setPixelMotion(!pixelMotion)} /> Pixel Motion
                 </label>
@@ -686,9 +680,11 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
               </div>
             </div>
           )}
+          <small>AE stills for default grades and impacts · other previews simulated</small>
+          {(beats.busy || items.some(item=>item.beatOp)) && beats.panel}
           {s.replaceMode && (
             <div class="mk-replace-bar">
-              <span>Select a preset to replace current animation</span>
+              <span>Choose a preset to edit</span>
             <B on={() => { s.replaceMode = false; go('Edit') }}>Cancel</B>
             </div>
           )}
@@ -703,7 +699,7 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
                   selected={s.activeRecipe === item.id}
                   fav={favSet.has(item.id)}
                   unavailable={!isPluginAvailable(item)}
-                  durationOverride={prefs.defaultDuration || undefined}
+                  durationOverride={item.defaultFrames===1 ? undefined : prefs.defaultDuration || undefined}
                   strengthOverride={prefs.defaultStrength === 100 ? undefined : prefs.defaultStrength}
                   onHover={() => setHoveredId(item.id)}
                   onLeave={() => setHoveredId((prev) => (prev === item.id ? '' : prev))}
@@ -726,7 +722,7 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
                   }}
                   onEdit={() => {
                     if (item.beatOp) {
-                      const panel = splitRef.current?.querySelector<HTMLDetailsElement>('.mk-beat-panel')
+                      const panel = splitRef.current?.querySelector<HTMLDetailsElement>('.mk-beat-panel details')
                       if (panel) { panel.open = true; panel.scrollIntoView({block:'nearest'}) }
                       return
                     }
@@ -771,7 +767,6 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
             </div>
           )}
 
-          {items.some(item => item.beatOp) && beats.panel}
         </section>
       </div>
 
@@ -849,6 +844,7 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
 }
 
 const trackLabels: Record<string, string> = {
+  dots:'Dots Frequency',colorDots:'Dots Frequency',rings:'Rings Frequency',tone:'Tint %',
   bccBlur: 'Blur', bccGlow: 'Glow mix',
   x: 'Pos X',
   y: 'Pos Y',
@@ -929,7 +925,8 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
   const isText = item.kind === 'text' && isStudio
   const isHit = item.kind === 'one-framer'
   const isAudio = item.kind === 'audio' && isStudio
-  const isPlugin = !!item.provider
+  const isPlugin = !!item.pluginMatch
+  const grade = studio[item.id]?.group==='Color Correction'
   const settings: Options = isStudio ? getPresetOptions(item.studioName!, isText && s.editExit) : defaults('Smooth Zoom In')
 
   function change(patch: Partial<Options>) {
@@ -1008,7 +1005,7 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
                 ★
               </button>
             </div>
-            <small>Hover preview to animate · {item.kind.replace('-', ' ')}</small>
+            <small>Simulated preview · hover to play · {item.kind.replace('-', ' ')}</small>
             {trackKeys.some(k => ['red','green','blue'].includes(k)) && <small>Uses per-channel blur to approximate color separation.</small>}
             {item.id === 'Smooth Twixtor-style Motion Accent' && <small>Zoom and radial blur only. Source speed stays unchanged.</small>}
             {profile?.cut && <small>{settings.tracks.fade ? 'Overlap both shots for the full dissolve. Only the upper layer fades.' : 'For adjacent shots, place the playhead at the cut and choose Center on Playhead.'}</small>}
@@ -1026,6 +1023,8 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
             {isText && <B disabled={!!native && !!ownerGate(false)} on={() => void applyCatalogItem(item,onMessage,{exit:!s.editExit})}>
               {s.editExit?'Animate In':'Animate Out'}
             </B>}
+            {(grade || isHit) && <B disabled={!!native && !available} on={()=>void applyCatalogItem(item,onMessage,{replace:true})}
+              t="Overwrite only static controls of this MotionKit stack on selected layers">Update stack</B>}
             <B on={() => { s.replaceMode = true; go('Browse') }}>Replace</B>
             {isStudio && (
               <B on={() => { setPresetOptions(item.studioName!, { ...defaults(item.studioName!), reverse: isText && s.editExit }, isText && s.editExit); onMessage('Reset ' + item.name); draw() }}>
@@ -1050,7 +1049,7 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
               <div class="mk-inspector-group">
                 <div class="mk-inspector-title">Timing &amp; Placement</div>
                 <div class="mk-edit-grid">
-                  {!isHit && (
+                  {!grade && (
                     <Select
                       label="Placement"
                       items={placement}
@@ -1061,9 +1060,9 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
                       }}
                     />
                   )}
-                  {!isHit && (
+                  {!grade && (
                     <NumberBox
-                      f={num('Duration', settings.frames, 1, 600, 1, 'f')}
+                      f={num('Duration', settings.frames, 1, isHit?3:600, 1, 'f')}
                       value={settings.frames}
                       on={(frames) => change({ frames })}
                     />
@@ -1079,7 +1078,7 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
                       }}
                     />
                   )}
-                  {!isText && !isHit && !isAudio && (
+                  {!grade && !isText && !isHit && !isAudio && (
                     <Select
                       label="Phase"
                       items={['Animate In', 'Animate Out']}
@@ -1120,7 +1119,7 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
                 </div>
               </div>
 
-              {!isHit && (
+              {!grade && !isHit && (
                 <div class="mk-inspector-group">
                   <div class="mk-inspector-title">Easing &amp; Motion</div>
                   <div class="mk-edit-grid">
@@ -1193,13 +1192,13 @@ export function EditView({ onMessage, status }: { onMessage: (msg: string) => vo
                 </div>
                 {isPlugin && (
                   <small>
-                    Requires compatible licensed English controls · {item.pluginMatch} ·{' '}
+                    Requires compatible licensed English controls · {(studio[item.id]?.plugins ?? [item.pluginMatch]).join(' + ')} ·{' '}
                     {native
                       ? inv.find((e) => e.matchName === item.pluginMatch)?.version || 'not detected in After Effects'
                       : 'preview only · not checked'}
                   </small>
                 )}
-                {isHit && <small>Select one visual layer for a one-frame adjustment above it, or select an existing one-frame adjustment.</small>}
+                {isHit && <small>Creates a 1–3 frame adjustment per selected visual layer. Existing adjustments must match the duration.</small>}
               </div>
             </>
           ) : (

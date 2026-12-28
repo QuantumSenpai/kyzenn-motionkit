@@ -1,17 +1,27 @@
+function effectTag(match,name){return '[MotionKit:'+match+':'+name+']';}
+function ownedEffect(layer,fx,name){
+  var parts=String(fx.name).split(' · '),id=parts[parts.length-1];
+  return parts.length>1 && (!name || id===name) && tables.studio.hasOwnProperty(id) &&
+    String(layer.comment||'').indexOf(effectTag(fx.matchName,id))>=0;
+}
 function studioTask(c,raw) {
+  var replace=raw.indexOf('replace|')===0;
+  if(replace)raw=raw.slice(8);
   var fields=raw.split('|'),name=fields.shift(),recipe=tables.studio[name],layers=c.selectedLayers,
-    installed=recipe && recipe.group==='Plugins'?app.effects:[],step=c.frameDuration,jobs=[],tracks={},key,i,j;
+    installed=[],step=c.frameDuration,jobs=[],tracks={},key,i,j;
   check(recipe && recipe.tracks && layers.length && layers.length<=32,'Select 1–32 compatible layers');
+  if(recipe.group==='Plugins' || (recipe.plugins||[]).length)installed=app.effects;
   function number(v,min,max) {
     check(v && isFinite(Number(v)) && Number(v)>=min && Number(v)<=max,'Invalid recipe value');
     return Number(v);
   }
-  var mode=number(fields.shift(),0,4),frames=number(fields.shift(),1,600),out=number(fields.shift(),0,1),
+  var mode=number(fields.shift(),0,5),frames=number(fields.shift(),1,600),out=number(fields.shift(),0,1),
     rotation=number(fields.shift(),-360,360),blur=number(fields.shift(),0,3),motionBlur=number(fields.shift(),0,1),curve=[],duration=step*frames,
     text=/( Typography|Subtitle Animation)$/.test(recipe.group),hit=recipe.group==='One Framers',audio=recipe.group==='Audio';
-  check(!(frames%1 || mode%1 || out%1) && (!hit || frames===1),'Invalid frame placement');
+  check(!(frames%1 || mode%1 || out%1) && (!hit || frames<=3) && (recipe.group!=='Color Correction' || frames===1),'Invalid frame placement');
   for(i=0;i<4;i++) curve.push(number(fields.shift(),i%2?-1:0,i%2?2:1));
-  var flow=(recipe.cut || recipe.shake && !recipe.shake[5]) && recipe.times && !out;
+  check(!replace || hit || recipe.group==='Color Correction','Only static stacks can be updated');
+  var flow=(recipe.cut || (recipe.shake && !recipe.shake[5])) && recipe.times && !out;
   for(i=0;i<4 && flow;i++)if(curve[i]!==tables.curves[recipe.ease][i])flow=false;
   if(out)curve=[1-curve[2],1-curve[3],1-curve[0],1-curve[1]];
   var axis=recipe.shake?number(fields.shift(),-180,180):0,grouping=0,stagger=0,softness=100;
@@ -36,7 +46,7 @@ function studioTask(c,raw) {
     tracks[rot]=tracks[rot] || [0,0];
     tracks[rot][out?0:tracks[rot].length-1]+=rotation;
   }
-  function close(a,b) {return Math.abs(a-b)<.00001;}
+  function close(a,b) {return Math.abs(a-b)<Math.max(.00001,step/1024);}
   var unit=Math.min(c.width,c.height)/1080,cut=null,left,right;
   if(recipe.cut && layers.length===2){
     left=layers[0].inPoint<layers[1].inPoint?layers[0]:layers[1];
@@ -71,9 +81,12 @@ function studioTask(c,raw) {
     if(flow && values.length===recipe.times.length){
       sequence=map(values,function(value){return components(value)[0];});
     }
+    // 2D layer transforms expose XYZ in AE 26.5. Preserve Z and its ease dimension.
+    if(dimensions===3 && (p.matchName==='ADBE Scale'||p.matchName==='ADBE Position'))
+      values=map(values,function(v){return v.length===2?[v[0],v[1],p.value[2]]:v;});
     for(k=0;k<values.length;k++){
       v=values[k];a=components(v);
-      check(a.length===dimensions,'Unexpected property dimensions');
+      check(a.length===dimensions,'Unexpected property dimensions · '+p.name);
       for(q=0;q<a.length;q++)check(isFinite(a[q]) && (!p.hasMin || a[q]>=p.minValue) &&
         (!p.hasMax || a[q]<=p.maxValue),'Value exceeds native range · '+p.name);
       if(values.length===1){p.setValue(v);read=p.value;}
@@ -104,13 +117,38 @@ function studioTask(c,raw) {
   function map(a,fn) {
     var result=[];for(var m=0;m<a.length;m++)result.push(fn(a[m],m));return result;
   }
+  // AE 26.5x89, Sapphire 18, PEDG 1.6.6 and Continuum. Reject mismatched controls.
+  var controls={
+    S_HalfTone:{'Dots Frequency':51},S_HalfToneColor:{'Dots Frequency':51},S_HalfToneRings:{'Rings Frequency':51},
+    S_Shake:{Amplitude:50,Frequency:51},S_Glow:{Brightness:50,'Glow Width':54},
+    S_BlurMoCurves:{'Z Dist':51,Rotate:52,'Shift X':53,'Shutter Duration':55},
+    S_DistortRGB:{Amount:50,'Warp Red':53,'Warp Blue':55},S_WarpChroma:{'Warp Amount':100,'To Z Dist':56},
+    PEDG:{Radius:1,Exposure:2},BCC_GLOW:{'Mix with Original':16}
+  };
+  function parameter(fx,label){
+    var id=controls[fx.matchName],suffix=id && id[label],target=fx.property(label);
+    check(target && target.name===label && target.matchName && !target.numKeys && !target.expression &&
+      (!suffix || target.matchName===fx.matchName+'-'+('000'+suffix).slice(-4)),'Unverified parameter · '+label);
+    return target;
+  }
   function prepare(l) {
-    check(l instanceof AVLayer && !l.locked && (audio?l.hasAudio && l.audioEnabled:(l.enabled||l.nullLayer) && !l.threeDLayer),'Select unlocked, enabled compatible layers');
+    check((l instanceof AVLayer || (text && l instanceof TextLayer)) && !l.locked && (audio?l.hasAudio && l.audioEnabled:(l.enabled||l.nullLayer) && !l.threeDLayer),'Select unlocked, enabled compatible layers');
     var createHit=hit && !l.adjustmentLayer;
-    if(hit)check(createHit ? layers.length===1 && !l.nullLayer : close((l.outPoint-l.inPoint)/step,1),
-      'Select one visual layer or a manually trimmed one-frame adjustment');
+    check(!replace || !createHit,'Select the existing impact adjustment to update');
+    if(hit)check(createHit ? !l.nullLayer && !l.hasTrackMatte && !l.isTrackMatte : close((l.outPoint-l.inPoint)/step,frames),
+      'Select visual layers or a manually trimmed adjustment matching the frame count');
     var start=hit && !createHit?l.inPoint:placedTime(mode,c.time,duration,l.inPoint,l.outPoint);
-    if(createHit)start=Math.floor(start/step+.000001)*step;
+    if(recipe.group==='Color Correction')start=Math.max(0,l.inPoint);
+    else if(mode===5 && (!hit || createHit)){
+      var markers=c.markerProperty,best=Infinity;
+      for(var h=1;h<=markers.numKeys;h++){
+        var t=markers.keyTime(h),distance=Math.abs(t-c.time);
+        if(t>=Math.max(l.inPoint,0)-.00001 && t+duration<=Math.min(l.outPoint,c.duration)+.00001 &&
+          distance<best && isBeat(markers.keyValue(h))){best=distance;start=t;}
+      }
+      check(best<Infinity,'No MotionKit composition beat fits this layer');
+    }
+    if(createHit)start=(mode===3?Math.ceil(start/step-.000001):Math.floor(start/step+.000001))*step;
     var origin=cut===null?start:cut-duration/2,end=start+duration;
     if(cut!==null){start=l===left?origin:cut;end=l===left?cut:cut+duration/2;}
     check(start>=Math.max(0,l.inPoint)-.000001 && end<=Math.min(c.duration,l.outPoint)+.000001,'Insufficient time at placement');
@@ -134,7 +172,7 @@ function studioTask(c,raw) {
       }
       if(name==='Vertical Mask Reveal'||name==='Mask Reveal'){
         var doc=props.property('ADBE Text Document'),masks=l.property('ADBE Mask Parade');
-        check(!doc.expression && !doc.numKeys && (!masks.numProperties || masks.numProperties===1 && masks.property(1).name==='MK · Vertical window'),'Vertical reveal needs static text without other masks');
+        check(!doc.expression && !doc.numKeys && (!masks.numProperties || (masks.numProperties===1 && masks.property(1).name==='MK · Vertical window')),'Vertical reveal needs static text without other masks');
         if(!masks.numProperties)job.rect=l.sourceRectAtTime(start,false);
       }
       if(name==='Beat-Synced Word Reveal'||name==='Beat-Synced Words'){
@@ -153,7 +191,7 @@ function studioTask(c,raw) {
       return job;
     }
     function effect(match,label,values) {
-      if(recipe.group==='Plugins'){
+      if(/^(S_|PEDG|BCC_)/.test(match)){
         var matches=0;
         for(var z=0;effectCache && z<effectCache.length;z++)
           if(effectCache[z].matchName===match && effectCache[z].version){
@@ -164,9 +202,9 @@ function studioTask(c,raw) {
         check(matches===1,'Plugin version missing or ambiguous');
       }
       var parade=l.property('ADBE Effect Parade');
-      if(!createHit && !text)for(var idx=1;idx<=parade.numProperties;idx++){
+      if(!replace && !createHit && !text)for(var idx=1;idx<=parade.numProperties;idx++){
         var prior=parade.property(idx);
-        check(prior.name!=='MK · '+name || prior.matchName!==match,'Already applied · edit the existing MotionKit effect');
+        check((prior.name!=='MK · '+name && !ownedEffect(l,prior,name)) || prior.matchName!==match,'Already applied · edit the existing MotionKit effect');
       }
       check(!l.nullLayer && parade.canAddProperty(match),'Unavailable on this layer · '+match);
       for(var h=0;h<job.effects.length;h++)if(job.effects[h].match===match){job.effects[h].params.push([label,values]);return;}
@@ -208,6 +246,7 @@ function studioTask(c,raw) {
       }));
     }
     var mapping={
+      dots:['S_HalfTone','Dots Frequency'],colorDots:['S_HalfToneColor','Dots Frequency'],rings:['S_HalfToneRings','Rings Frequency'],
       focus:['Gaussian Blur 2','Blurriness'],bccBlur:['BCC_DIRECTIONALBLUR','Blur'],bccGlow:['BCC_GLOW','Mix with Original'],
       shake:['S_Shake','Amplitude'],frequency:['S_Shake','Frequency'],brightness:['S_Glow','Brightness'],width:['S_Glow','Glow Width'],
       rgb:['S_DistortRGB','Amount'],redWarp:['S_DistortRGB','Warp Red'],blueWarp:['S_DistortRGB','Warp Blue'],
@@ -223,7 +262,7 @@ function studioTask(c,raw) {
       white:['Fill','Opacity'],black:['Fill','Opacity'],wet:['Aud Reverb','Wet Out'],dry:['Aud Reverb','Dry Out'],
       decay:['Aud Reverb','Decay'],high:['Aud HiLo','Cutoff Frequency'],low:['Aud HiLo','Cutoff Frequency'],
       bass:['Aud BT','Bass'],distance:['S_BlurMoCurves','Z Dist'],rotate:['S_BlurMoCurves','Rotate'],
-      shift:['S_BlurMoCurves','Shift'],shutter:['S_BlurMoCurves','Shutter Duration'],radius:['PEDG','Radius'],light:['PEDG','Exposure']
+      shift:['S_BlurMoCurves','Shift X'],shutter:['S_BlurMoCurves','Shutter Duration'],radius:['PEDG','Radius'],light:['PEDG','Exposure']
     };
     var direction=recipe.shake?90+axis:tracks.y && !tracks.x?0:90;
     if(motionBlur && !l.nullLayer && !tracks.blur && !tracks.radial && !tracks.spin && !tracks.focus) {
@@ -232,23 +271,41 @@ function studioTask(c,raw) {
       effect('ADBE Motion Blur','Blur Length',lengths);
     }
     if(tracks.radial)effect('ADBE Radial Blur','Type',[2]);
-    if(tracks.blur)effect('ADBE Motion Blur','Direction',[direction]);
-    if(tracks.stretch)effect('ADBE Mosaic','Horizontal Blocks',[Math.min(1000,l.width)]);
-    if(tracks.lines)effect('ADBE Venetian Blinds','Width',[5]);
+
+    if(tracks.stretch && !tracks.mosaic)effect('ADBE Mosaic','Horizontal Blocks',[Math.min(1000,l.width)]);
+
     if(tracks.low || tracks.high)effect('ADBE Aud HiLo','Filter Options',[tracks.low?2:1]);
-    if(tracks.white || tracks.black)effect('ADBE Fill','Color',[tracks.white?[1,1,1,1]:[0,0,0,1]]);
-    for(k in tracks)if(mapping[k]){
+
+    for(k in recipe.tracks)if(mapping[k]){
+      if(k==='blur')effect('ADBE Motion Blur','Direction',[direction]);
+      if(k==='lines')effect('ADBE Venetian Blinds','Width',[5]);
+      if(k==='white'||k==='black')effect('ADBE Fill','Color',[k==='white'?[1,1,1,1]:[0,0,0,1]]);
       var entry=mapping[k];v=tracks[k];
       if(k==='blur'||k==='focus'||k==='shift')v=map(v,function(a){return a*unit;});
       if(k==='bccGlow')v=map(v,function(a){return 100-a;});
       if(k==='invert')v=[100-v[0]];
       if(k==='distance')v=map(v,function(a){return 100/(100+a);});
-      if(k==='shift')v=map(v,function(a){return [a,0];});
-      effect((recipe.group==='Plugins'?'':'ADBE ')+entry[0],entry[1],v);
+
+      effect((/^(S_|PEDG|BCC_)/.test(entry[0])?'':'ADBE ')+entry[0],entry[1],v);
     }
     if(recipe.tint){
       effect('ADBE Tint','Map Black To',[recipe.tint[0]]);
       effect('ADBE Tint','Map White To',[recipe.tint[1]]);
+      if(tracks.tone)effect('ADBE Tint','Amount to Tint',tracks.tone);
+    }
+    if(replace){
+      var group=l.property('ADBE Effect Parade');
+      for(var f=0;f<job.effects.length;f++){
+        var spec=job.effects[f];
+        for(var ix=1;ix<=group.numProperties;ix++){
+          var existing=group.property(ix);
+          if(existing.matchName!==spec.match || !ownedEffect(l,existing,name))continue;
+          check(!spec.current,'Ambiguous stack · '+name);
+          spec.current=existing;
+        }
+        check(spec.current,'Missing MotionKit stack · '+name);
+        for(var h=0;h<spec.params.length;h++)parameter(spec.current,spec.params[h][0]);
+      }
     }
     check(job.writes.length || job.effects.length,'No supported channels');
     return job;
@@ -328,7 +385,7 @@ function studioTask(c,raw) {
     for(i=0;i<jobs.length;i++){
       var job=jobs[i];
       if(job.createHit){
-        var hitLayer=c.layers.addSolid([1,1,1],'MK · '+name,c.width,c.height,c.pixelAspect,c.duration);
+        var hitLayer=c.layers.addSolid([1,1,1],name,c.width,c.height,c.pixelAspect,c.duration);
         hitLayer.adjustmentLayer=true;
         hitLayer.inPoint=job.start;hitLayer.outPoint=job.end;
         hitLayer.moveBefore(job.layer);
@@ -338,25 +395,27 @@ function studioTask(c,raw) {
       if(text)animator(job);
       if(motionBlur && !job.layer.adjustmentLayer)job.layer.motionBlur=true;
       for(j=0;j<job.effects.length;j++){
-        var spec=job.effects[j],fx=job.layer.property('ADBE Effect Parade').addProperty(spec.match);
+        var spec=job.effects[j],fx=spec.current || job.layer.property('ADBE Effect Parade').addProperty(spec.match);
         try{
           check(fx.matchName===spec.match,'Effect identifier mismatch');
           for(var m=0;m<spec.params.length;m++){
-            var pair=spec.params[m],target=fx.property(pair[0]);
-            check(target && target.name===pair[0] && target.matchName && (!target.numKeys),'Unverified parameter · '+pair[0]);
+            var pair=spec.params[m],target=parameter(fx,pair[0]);
             if(spec.match==='BCC_GLOW')check(target.hasMin && target.minValue===0 && target.hasMax && target.maxValue===100,'Unverified BCC mix range');
             var data=pair[1];
             if(spec.match==='ADBE Fill' && pair[0]==='Opacity' && target.hasMax && target.maxValue===1)
               data=map(data,function(a){return a/100;});
             write(job,target,data);
           }
-          fx.name='MK · '+name;
-        }catch(err){fx.remove();throw err;}
+          if(replace)continue;
+          fx.name=(fx.name || spec.match)+' · '+name;
+          var tag=effectTag(spec.match,name);
+          if(String(job.layer.comment||'').indexOf(tag)<0)job.layer.comment=(job.layer.comment||'')+tag;
+        }catch(err){if(!replace)fx.remove();throw err;}
       }
       for(j=0;j<job.writes.length;j++){
         var w=job.writes[j];write(job,w.p,w.values);
       }
     }
-    return name+' · '+jobs.length+(hit?' static hits':' editable animations');
+    return name+' · '+jobs.length+(replace?' updated stacks':(hit?' static hits':' editable animations'));
   };
 }

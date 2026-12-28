@@ -363,6 +363,6 @@ export async function execute(actions: Action[]) {
         ? state.assets.map((v) => [v.id, v.duration, v.x, v.y, Number(v.crop === 'Contain')])
         : []
     if (c.category === 'Reels' && !photos.length) throw Error('Choose stills and refresh')
-    return { width, height, quality: state.outputQuality, photos, units, placement:ownerCandidate?placement.indexOf(prefs.placement):0 }
+    return { width, height, quality: state.outputQuality, photos, units, placement:ownerCandidate?Math.max(0,placement.slice(0,5).indexOf(prefs.placement)):0 }
   })
 }

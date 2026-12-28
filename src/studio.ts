@@ -1,7 +1,7 @@
 import { curves, ease } from './math.ts'
 import type { Curve } from './contracts.ts'
 
-export const placement = ['Playhead Start','Playhead End','Center on Playhead','Layer In','Layer Out']
+export const placement = ['Playhead Start','Playhead End','Center on Playhead','Layer In','Layer Out','Nearest Beat']
 // Shared 160 × 90 artwork for the preview and editable AE paths.
 const arc = (r:number,start:number,end:number) => Array.from({length:33},(_,i)=>{
   const a=(start+(end-start)*i/32)*Math.PI/180
@@ -16,7 +16,7 @@ export const strokes:Record<string,number[][][]> = {
   pulse:[[[12,46],[53,46],[65,35],[76,69],[86,16],[96,53],[105,46],[148,46]]],
 }
 type Tracks = Record<string, number[]>
-type Recipe = { group:string; frames:number; ease:string; tracks:Tracks; words?:boolean; times?:number[]; shake?:number[]; typography?:boolean; cut?:boolean; tint?:number[][] }
+type Recipe = { group:string; frames:number; ease:string; tracks:Tracks; words?:boolean; times?:number[]; shake?:number[]; typography?:boolean; cut?:boolean; tint?:number[][]; plugins?:string[] }
 export const studio:Record<string,Recipe> = {}
 function add(group:string,name:string,tracks:Tracks,frames=12,ease='Smooth',words=false) {
   studio[name]={group,frames,ease,tracks,words}
@@ -76,6 +76,46 @@ add('Plugins','BCC+ Directional Blur',{bccBlur:[0,32,0]},12,'Smooth')
 add('Plugins','BCC+ Glow',{bccGlow:[0,85,0]},14,'Fast Start')
 add('Plugins','Deep Glow',{radius:[20,95,20],light:[0,2,0]},14,'Cinematic')
 
+// Track insertion order is the effect order. Keep mixed stacks explicit in the host packet.
+export const impacts:Record<string,Record<string,number>>={
+  'Halftone Invert + Deep Glow':{dots:84,invert:83,radius:28,light:.18},
+  'Color Dots + Contrast + Glow':{colorDots:96,contrast:13,glow:.36},
+  'Rings + Exposure':{rings:36,exposure:.42},
+  'Invert + Deep Glow':{invert:94,radius:48,light:.32},
+  'Monochrome Dots':{dots:90,contrast:9,tone:100},
+  'Chromatic Glow':{chroma:.09,toZ:1,glow:.28},
+  'RGB Split + Directional Blur':{rgb:.12,redWarp:-.32,blueWarp:.32,blur:7},
+  'Manga Ink':{poster:6,contrast:18,sharp:12,tone:100},
+  'Negative Exposure':{invert:96,exposure:-.32},
+  'Scanline Glitch':{warp:5,lines:16,contrast:12},
+  'Digital Displacement':{mosaic:240,stretch:132,warp:10,sharp:8},
+  'White Exposure Flash':{exposure:1.28,glow:.26},
+  'Dark Contrast':{exposure:-.65,contrast:23},
+  'Sharpen + Glow':{sharp:24,glow:.42},
+  'Posterize + Halftone':{poster:8,dots:73},
+  'Cinematic Radial':{radial:7,exposure:.28,contrast:6},
+}
+export const grades:Record<string,Record<string,number>>={
+  'Clean Cinematic':{exposure:.08,contrast:9,sharp:6},
+  'Dark AMV':{exposure:-.32,contrast:14,sharp:11},
+  'High Contrast Cinema':{contrast:22,exposure:-.08},
+  'Automotive Night':{exposure:-.16,contrast:12,sharp:9,tone:21},
+  'Warm Automotive':{exposure:.12,contrast:11,tone:19},
+  'Cool Monochrome':{contrast:9,tone:100},
+  'Soft Glow':{exposure:-.08,glow:.23},
+  'Clean Clarity':{sharp:16,contrast:5},
+  'Manga Black and White':{contrast:19,sharp:14,tone:100},
+}
+const external:Record<string,string>={dots:'S_HalfTone',colorDots:'S_HalfToneColor',rings:'S_HalfToneRings',radius:'PEDG',chroma:'S_WarpChroma',rgb:'S_DistortRGB'}
+for(const [name,values] of Object.entries({...impacts,...grades})){
+  add(name in grades?'Color Correction':'One Framers',name,Object.fromEntries(Object.entries(values).map(([k,v])=>[k,[v]])),1)
+  const r=studio[name]
+  r.plugins=Object.keys(values).map(k=>external[k]).filter(Boolean)
+  if(values.tone)r.tint=[[.025,.025,.025,1],[.97,.97,.97,1]]
+}
+studio['Warm Automotive'].tint=[[.06,.025,.02,1],[1,.87,.69,1]]
+studio['Automotive Night'].tint=[[.01,.04,.11,1],[.72,.9,1,1]]
+studio['Cool Monochrome'].tint=[[.02,.035,.06,1],[.88,.94,.99,1]]
 const hits:Record<string,Record<string,number>>={
   'RGB Split':{red:38,blue:13},Glitch:{wave:38,red:24,exposure:1},
   'Digital Corruption':{mosaic:48,warp:44},'Channel Shift':{green:45,red:12},
@@ -224,6 +264,8 @@ function title(group:string,name:string,frames:number,curve:string,motion:Tracks
   studio[name].words=words
 }
 const gentle='Cinematic Smooth',quick='Rapid Deceleration',recover='Smooth Recovery'
+title('Film','Cinematic Word Reveal',28,gentle,{rise:[18,3,0],tracking:[25,5,0],soft:[12,2,0],opacity:[0,88,100]},true,[0,.56,1])
+title('Action','Beat Scale',11,recover,{size:[132,97,100],tracking:[-12,2,0],soft:[6,0,0]},true,[0,.47,1])
 title('Smooth','Smooth Fade Up',20,gentle,{rise:[38,0]})
 title('Smooth','Smooth Fade Down',21,gentle,{rise:[-44,0]})
 title('Smooth','Character Drift',27,'Camera Inertia',{slide:[-36,0],rise:[17,0],angle:[-6,0]})
@@ -346,7 +388,7 @@ export function validOptions(name:string,o:Options){
       o.roll>=0 && o.roll<=30 && o.stagger>=0 && o.stagger<=.9 && o.softness>=0 && o.softness<=100 && o.bounce>=0 && o.bounce<=2 &&
       [o.frequency,o.decay,o.axis,o.roll,o.stagger,o.softness,o.bounce].every(Number.isFinite)
       && ['Characters','Words','Lines','Layer'].includes(o.grouping) && typeof o.edge==='boolean')) && Number.isInteger(o.frames) && o.frames>=1 && o.frames<=600 &&
-    (r.frames!==1 || o.frames===1) && [1,-1].includes(o.direction) && typeof o.reverse==='boolean' &&
+    (r.frames!==1 || o.frames<=(r.group==='One Framers'?3:1)) && [1,-1].includes(o.direction) && typeof o.reverse==='boolean' &&
     typeof o.motionBlur==='boolean' && [o.gain,o.rotation,o.blur].every(Number.isFinite) &&
     o.gain>=.1 && o.gain<=2 && Math.abs(o.rotation)<=360 && o.blur>=0 && o.blur<=3 &&
     Array.isArray(o.curve) && o.curve.length===4 && o.curve.every((n,i)=>Number.isFinite(n) && n>=(i%2?-1:0) && n<=(i%2?2:1)) &&
@@ -394,9 +436,9 @@ export function channels(o:Options,name='',aspect=16/9){
     const amount=/^(focus|shutter|blur|bccBlur|spin|radial|soft|softness)$/.test(key)?o.blur:1
     const sign=/^(x|y|shift|turn|rotate|angle|slide|rise|twirl)$/.test(key)?o.direction:1
     const base=/^(size|wide)$/.test(key)?100:0
-    const gain=/^(frequency|toZ|redWarp|blueWarp|length|width|dry|decay|low|high|poster|mosaic|stretch|opacity)$/.test(key)?1:o.gain
+    const gain=/^(dots|colorDots|rings|radius|frequency|toZ|redWarp|blueWarp|length|width|dry|decay|low|high|poster|mosaic|stretch|opacity)$/.test(key)?1:o.gain
     const track=values.map(v=>base+(v-base)*gain*amount*sign)
-    if(/^(volume|white|black|contrast|wet|invert|bccGlow)$/.test(key))
+    if(/^(tone|volume|white|black|contrast|wet|invert|bccGlow)$/.test(key))
       for(let i=0;i<track.length;i++)track[i]=Math.max(key==='volume'?-96:key==='contrast'?-100:0,Math.min(key==='volume'?0:100,track[i]))
     result[key]=o.reverse?track.reverse():track
   }

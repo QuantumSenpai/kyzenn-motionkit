@@ -34,16 +34,55 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
     procedural = ['Spring', 'Bounce', 'Elastic'].includes(mode)
   const [value, set] = useState(''),
     drag = useRef(-1),frame=useRef(0)
-  const [,redraw]=useState(0)
+  const track=useRef<SVGSVGElement|null>(null)
+  const heldScale=useRef(0)
+  const gesture=useRef({id:-1,x:0,y:0,a:0,b:0,width:1,height:1})
   useEffect(()=>{
-    window.addEventListener('blur', finish)
-    window.addEventListener('pointerup', finish)
-    return () => {
-      window.removeEventListener('blur', finish)
-      window.removeEventListener('pointerup', finish)
+    function move(e: MouseEvent) {
+      const svg=track.current, i=drag.current
+      if(!svg || i<0)return
+      const g=gesture.current
+      if('pointerId' in e && e.pointerId!==g.id)return
+      if(e.buttons===0){finish();return}
+      // Freeze SVG units on press so a dock redraw cannot shift the grab point.
+      const x=clamp(g.a+(e.clientX-g.x)/g.width)
+      const y=clamp(g.b-(e.clientY-g.y)/g.height,-1,2)
+      p[keys[i]]=+x.toFixed(3)
+      p[keys[i+1]]=+y.toFixed(3)
+      p.ease='Custom'
+      // Keep the moving path independent of host redraws and the preview player.
+      if(!frame.current)frame.current=requestAnimationFrame(()=>{
+        frame.current=0
+        const [a,b,u,v]=keys.map(k=>Number(p[k]))
+        const cy=(n:number)=>100+(.5-n)*heldScale.current
+        const handle=svg.querySelectorAll('.handle')[i/2]
+        const px=20+260*Number(p[keys[i]]),py=cy(Number(p[keys[i+1]]))
+        handle.setAttribute('cx',String(px))
+        handle.setAttribute('cy',String(py))
+        handle.previousElementSibling?.setAttribute('d','M'+(i?280:20)+' '+cy(i?1:0)+'L'+px+' '+py)
+        svg.querySelector('.curve-line')?.setAttribute('d',
+          'M20 '+cy(0)+'C'+(20+260*a)+' '+cy(b)+' '+(20+260*u)+' '+cy(v)+' 280 '+cy(1))
+      })
+    }
+    function hidden(){if(document.hidden)finish()}
+    document.addEventListener('visibilitychange',hidden)
+    window.addEventListener('pointermove',move,true)
+    window.addEventListener('mousemove',move,true)
+    window.addEventListener('mouseup',finish,true)
+    window.addEventListener('pointerup',finish,true)
+    window.addEventListener('pointercancel',finish,true)
+    window.addEventListener('blur',finish)
+    return ()=>{
+      document.removeEventListener('visibilitychange',hidden)
+      window.removeEventListener('pointermove',move,true)
+      window.removeEventListener('mousemove',move,true)
+      window.removeEventListener('mouseup',finish,true)
+      window.removeEventListener('pointerup',finish,true)
+      window.removeEventListener('pointercancel',finish,true)
+      window.removeEventListener('blur',finish)
       cancelAnimationFrame(frame.current)
     }
-  },[])
+  },[p])
   const draft=useRef('')
   function persistCurve(){
     const raw=JSON.stringify(p)
@@ -52,9 +91,13 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
     }
   }
   useEffect(()=>{if(drag.current<0)persistCurve()})
-  function finish(){
+  function finish(e?:Event){
+    if(e && 'pointerId' in e && e.pointerId!==gesture.current.id)return
     if(drag.current<0)return
     drag.current=-1
+    const svg=track.current,id=gesture.current.id
+    track.current=null
+    if(id>=0 && svg?.hasPointerCapture?.(id))svg.releasePointerCapture(id)
     cancelAnimationFrame(frame.current)
     frame.current=0
     persistCurve()
@@ -63,15 +106,13 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
   function put(a: number[], name = 'Custom') {
     keys.forEach((k, i) => (p[k] = +a[i].toFixed(3)))
     p.ease = name
-    if(drag.current<0)draw()
-    else if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;redraw(v=>v+1)})
+    draw()
   }
   function point(i: number, x: number, y: number) {
     c[i] = clamp(x)
     c[i + 1] = clamp(y, -1, 2)
     put(c)
   }
-  const heldScale = useRef(0)
   const scale = drag.current >= 0 ? heldScale.current : 78 / Math.max(0.5, Math.abs(c[1] - 0.5), Math.abs(c[3] - 0.5))
   const y = (n: number) => 100 + (0.5 - n) * scale
   function at(t: number) {
@@ -83,38 +124,39 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
   const peak = Math.max(1,...speeds),low = Math.min(0,...speeds)
   const speedY = (v:number)=>6+80*(peak-v)/(peak-low)
   const reversed = p.reverse === 'On'
+  function begin(e: MouseEvent & {currentTarget: SVGSVGElement}) {
+    if(e.button!==0 || procedural || drag.current>=0)return
+    e.preventDefault()
+    const svg=e.currentTarget
+    const handles=svg.querySelectorAll<SVGCircleElement>('.handle')
+    const distance=(el:SVGCircleElement)=>{
+      const r=el.getBoundingClientRect()
+      return Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)
+    }
+    const nearest=distance(handles[0])<=distance(handles[1])?0:1
+    const matrix=svg.getScreenCTM()
+    if(!matrix?.a || !matrix.d)return
+    const id='pointerId' in e?Number(e.pointerId):-1
+    const grabbed=distance(handles[nearest])<=18
+    gesture.current={id,x:e.clientX,y:e.clientY,
+      a:grabbed?c[nearest*2]:((e.clientX-matrix.e)/matrix.a-20)/260,
+      b:grabbed?c[nearest*2+1]:.5+(100-(e.clientY-matrix.f)/matrix.d)/scale,
+      width:260*matrix.a,height:scale*matrix.d}
+    track.current=svg
+    heldScale.current=scale
+    drag.current=nearest*2
+    handles[nearest].focus({preventScroll:true})
+    // Some CEP builds reject capture. Window mouse events remain the fallback.
+    if(id>=0)try{svg.setPointerCapture(id)}catch{}
+  }
   const graph = (t: number, pos: number) => (
     <svg
       class="graph"
       viewBox="0 0 300 200"
       preserveAspectRatio="none"
-      onPointerDown={(e) => {
-        if (procedural || !e.isPrimary || e.button !== 0 || drag.current >= 0) return
-        e.preventDefault()
-        const svg = e.currentTarget
-        const handles = Array.from(svg.querySelectorAll<SVGCircleElement>('.handle'))
-        const distances = handles.map(el => {
-          const r = el.getBoundingClientRect()
-          return Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)
-        })
-        const nearest = distances[0] <= distances[1] ? 0 : 1
-        heldScale.current = scale
-        drag.current = nearest * 2
-        handles[nearest].focus({preventScroll:true})
-        try { svg.setPointerCapture(e.pointerId) } catch { /* Continue inside the graph in older CEP hosts. */ }
-      }}
-      onPointerMove={(e) => {
-        const i = drag.current
-        if (i < 0) return
-        const r = e.currentTarget.getBoundingClientRect()
-        point(
-          i,
-          (((e.clientX - r.x) / r.width) * 300 - 20) / 260,
-          0.5 + (100 - ((e.clientY - r.y) / r.height) * 200) / scale,
-        )
-      }}
+      onPointerDown={begin}
+      onMouseDown={begin}
       onLostPointerCapture={finish}
-      onPointerUp={finish} onPointerCancel={finish}
     >
       <g stroke="#343434">
         {Array.from({ length: 11 }, (_, i) => (
@@ -123,7 +165,7 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
       </g>
       <path d={'M20 ' + y(0) + ' L280 ' + y(1)} stroke="#555" stroke-dasharray="4 4" />
       <path
-        d={path}
+        class="curve-line" d={path}
         stroke="var(--accent)"
         fill="none"
         stroke-width="2.4"
@@ -181,12 +223,13 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
       <circle cx={20 + t * 260} cy={y(pos)} r="5" fill="var(--accent)" />
     </svg>
   )
-  if (compact) return graph(0, at(0))
+  if (compact) return procedural ? <B on={()=>put(c)}>Edit cubic handles</B> : graph(0, at(0))
   return (
     <div class="split">
       <div class="pad stack">
         <div class="row curve-title">
           <h1>Value · time</h1>
+          {procedural && <B on={()=>put(c)}>Edit cubic</B>}
           <B
             i="Reverse"
             active={reversed}
@@ -246,7 +289,7 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
               Read selected easing
             </B>
             <small>
-              Refresh with two adjacent scalar keys to read. Apply uses selected intervals. Spring, Elastic
+              Select two adjacent scalar keys to read. Apply uses selected intervals. Spring, Elastic
               and Bounce insert sampled keys. Zero handles clamp to 0.1%.
             </small>
           </>

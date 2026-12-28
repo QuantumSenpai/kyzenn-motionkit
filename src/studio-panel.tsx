@@ -3,9 +3,8 @@ import {num} from './core.ts'
 import {curves,clamp} from './math.ts'
 import {channels,defaults,placement,sample,pluginId,studio,studioPacket,type Options} from './studio.ts'
 import {native,ownerCandidate,state,prefs,params,go,update,draw,syncContext} from './state.ts'
-import {B,NumberBox,Select,Text} from './ui.tsx'
-import {request,running,type FileEntry} from './companion.ts'
-import {beatSamples} from './rhythm.ts'
+import {B,NumberBox,Select} from './ui.tsx'
+import {useBeatMarkers} from './browse.tsx'
 import {sampleStills as images} from './mock.ts'
 
 const groups=[...new Set(Object.values(studio).map(r=>r.group))]
@@ -124,61 +123,7 @@ function Preview({name,playing,settings}:{name:string;playing:boolean;settings:O
   </div>
 }
 function Beats(){
-  const [s,set]=useState({scope:'Layer',area:'Entire layer',sensitivity:75,spacing:110,mode:'All detected beats',bass:false,offset:0,label:9,prefix:'Beat'})
-  const [message,note]=useState(''),[progress,report]=useState(-1),cancel=useRef(false)
-  useEffect(()=>()=>{cancel.current=true},[])
-  const busy=progress>=0
-  async function run(op:string){
-    if(!native||busy)return
-    let packet=op+'|'+s.scope
-    try{
-      if(!(await syncContext(true)))throw Error(native.message||native.state)
-      if(gate(true))throw Error(gate(true))
-      if(op==='detect'){
-        const {token,audioPath}=native.context
-        if(!audioPath)throw Error('Select one original, unstretched audio file in After Effects')
-        cancel.current=false;report(0);note('Finding selected file…')
-        const files=(await request<{assets:FileEntry[]}>('list')).assets
-        const file=files.find(f=>f.path===audioPath)
-        if(!file)throw Error('Choose the selected file’s folder in Media')
-        if(cancel.current)return
-        const response=await request('queue',{task:'Music',roles:'auto',ids:file.id})
-        let job=response.ledger.jobs.at(-1)!
-        if(job.source!==file.id||job.task!=='Music')throw Error('Job identity mismatch')
-        const id=job.id
-        while(running(job)){
-          if(cancel.current){await request('cancel',{id});note('Cancelled');return}
-          note('Detecting beats…');report(job.progress)
-          await new Promise(resolve=>setTimeout(resolve,450))
-          job=(await request('status')).ledger.jobs.find(j=>j.id===id)!
-          if(!job||job.source!==file.id)throw Error('Job missing or source changed')
-        }
-        if(cancel.current){note('Cancelled');return}
-        if(token!==native.context.token)throw Error('Selection changed during beat analysis')
-        if(job.state!=='Completed')throw Error(job.detail||job.state)
-        const beats=beatSamples(job,s.sensitivity,s.spacing,s.mode==='Strong beats only',s.bass)
-        if(!beats.length){note('No beats at this sensitivity');return}
-        packet+='|'+[s.area==='Work area'?'work':'all',s.label,s.offset,s.prefix.replace(/[|\r\n]/g,''),encodeURIComponent(audioPath),beats.join(',')].join('|')
-      }
-      note(await native.service('beats',packet,op!=='detect'))
-    }catch(e){note(String(e))}finally{report(-1)}
-  }
-  return <div class="stack">
-    <small>Pair the local companion in Media and choose the source folder. Select one music layer in After Effects.</small>
-    <Select label="Markers" items={['Layer','Composition']} value={s.scope} on={scope=>set({...s,scope})}/>
-    <Select label="Analyze" items={['Entire layer','Work area']} value={s.area} on={area=>set({...s,area})}/>
-    <Select label="Peaks" items={['All detected beats','Strong beats only']} value={s.mode} on={mode=>set({...s,mode})}/>
-    <label><input type="checkbox" checked={s.bass} onChange={()=>set({...s,bass:!s.bass})}/>Bass-focused</label>
-    {field('Sensitivity',s.sensitivity,sensitivity=>set({...s,sensitivity}))}
-    {field('Minimum spacing (ms)',s.spacing,spacing=>set({...s,spacing}),50,2000)}
-    {field('Offset (ms)',s.offset,offset=>set({...s,offset}),-2000,2000)}
-    {field('AE label color',s.label,label=>set({...s,label}),0,16)}
-    <Text label="Marker prefix" value={s.prefix} max={40} on={prefix=>set({...s,prefix})}/>
-    {busy?<><progress value={progress} max={100}/><B on={()=>{cancel.current=true}}>Cancel detection</B></>:
-      <div class="directGrid">{['Detect Beats','Previous beat','Next beat','Clear MotionKit markers'].map((v,i)=>
-        <B primary={!i} disabled={!!gate(false)} on={()=>run(['detect','previous','next','clear'][i])}>{v}</B>)}</div>}
-    <small role="status">{message}</small>
-  </div>
+  return useBeatMarkers({onMessage:()=>{}}).panel
 }
 
 const labels:Record<string,string>={z:'Zoom Δ %',sx:'Width Δ %',sy:'Height Δ %',volume:'Level Δ dB',turn:'Rotation °',
@@ -201,7 +146,7 @@ export function Studio(){
     draw()
   }
   function available(n:string){
-    return !plugin||inventory.filter(item=>item.matchName===pluginId(n)&&item.version).length===1
+    return (studio[n].plugins ?? (plugin?[pluginId(n)]:[])).every(id=>inventory.filter(item=>item.matchName===id&&item.version).length===1)
   }
   async function apply(n:string,reverse=option(n).reverse){
     select(n)
@@ -228,8 +173,8 @@ export function Studio(){
     <Select label="Collection" items={groups} value={group} on={v=>{
       state.collection=v;setExit(false);select(Object.keys(studio).find(k=>studio[k].group===v)!);focus('');note('');draw()
     }}/>
-    {!hit&&<Select label="Placement" items={placement} value={anchor} on={v=>{prefs.placement=v;update()}}/>}
-    {hit&&<small>Use one visual layer or a manually trimmed one-frame adjustment.</small>}
+    {group!=='Color Correction'&&<Select label="Placement" items={placement} value={anchor} on={v=>{prefs.placement=v;update()}}/>}
+    {hit&&field('Duration (frames)',settings.frames,frames=>change({frames}),1,3)}
     {plugin&&<small>Requires an installed, licensed effect and compatible English parameters. No native substitution. Choose Smooth Zooms or AMV Transitions for built-ins.</small>}
     <small role="status">{message||disabled||'Click a preset to apply · Edit to customize'}</small>
     <div class="studioColumns">
@@ -251,7 +196,7 @@ export function Studio(){
         {text&&<Select label="Edit animation" items={['Animate In','Animate Out']} value={exit?'Animate Out':'Animate In'} on={v=>setExit(v==='Animate Out')}/>}
         {['RGB Split','Channel Shift','Chromatic Aberration','RGB Impact','Chromatic Shake'].includes(name)&&<small>Native channel blur approximation. Channels are softened independently.</small>}
         {name==='Smooth Twixtor-style Motion Accent'&&<small>Zoom and blur accent only. Source speed stays unchanged.</small>}
-        {!hit&&<>
+        {!hit&&group!=='Color Correction'&&<>
           {field('Duration (frames)',settings.frames,frames=>change({frames}),1,600)}
           {!text&&!audio&&<Select label="Variant" items={['Animate In','Animate Out']} value={settings.reverse?'Animate Out':'Animate In'} on={v=>change({reverse:v==='Animate Out'})}/>}
           <Select label={audio?'Fade curve':'Easing'} items={[...Object.keys(curves),'Custom']} value={variant}
@@ -261,10 +206,10 @@ export function Studio(){
         </>}
         {Object.keys(settings.tracks).some(k=>!['opacity','dry','decay','low','high','poster','mosaic','stretch','invert'].includes(k))&&
           field('Intensity',settings.gain,gain=>change({gain}),.1,2,.05)}
-        {!text&&!hit&&!audio&&field('Rotation offset °',settings.rotation,rotation=>change({rotation}),-360,360)}
+        {!text&&!hit&&!audio&&group!=='Color Correction'&&field('Rotation offset °',settings.rotation,rotation=>change({rotation}),-360,360)}
         {Object.keys(settings.tracks).some(k=>/^(x|y|shift|turn|rotate|angle|slide|rise|twirl)$/.test(k))&&
           <Select label="Direction" items={['Forward','Reverse']} value={settings.direction===1?'Forward':'Reverse'} on={v=>change({direction:v==='Forward'?1:-1})}/>}
-        {!hit&&!audio&&!text&&!plugin&&<label><input type="checkbox" checked={settings.motionBlur} onChange={()=>change({motionBlur:!settings.motionBlur})}/>Motion blur</label>}
+        {!hit&&!audio&&!text&&!plugin&&group!=='Color Correction'&&<label><input type="checkbox" checked={settings.motionBlur} onChange={()=>change({motionBlur:!settings.motionBlur})}/>Motion blur</label>}
         {(settings.motionBlur||Object.keys(settings.tracks).some(k=>/^(blur|bccBlur|spin|radial|soft|shutter|softness)$/.test(k)))&&
           field('Blur intensity',settings.blur,blur=>change({blur}),0,3,.05)}
         {Object.entries(settings.tracks).filter(([k])=>k!=='invert').map(([k,list])=>

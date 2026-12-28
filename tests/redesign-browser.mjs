@@ -110,14 +110,14 @@ try {
 
   // 6. Capture One Framers view (1000x700)
   await page.locator('[data-folder-id="one-framers"]').click()
-  await page.locator('.mk-card[data-preset="Glitch"]').waitFor()
+  await page.locator('.mk-card[data-preset="Scanline Glitch"]').waitFor()
   await page.screenshot({ path: '/private/tmp/mk-redesign-oneframers-1000.png' })
 
   // Sample the 24 fps cut on either side of its single active frame.
-  await page.locator('[data-preset="White Impact"]').scrollIntoViewIfNeeded()
+  await page.locator('[data-preset="White Exposure Flash"]').scrollIntoViewIfNeeded()
   const timing = await page.evaluate(async () => {
-    const card = document.querySelector('[data-preset="White Impact"]')
-    const flash = card.querySelector('.mk-flash-layer')
+    const card = document.querySelector('[data-preset="White Exposure Flash"]')
+    const flash = card.querySelector('.mk-render')
     const raf = window.requestAnimationFrame
     let tick
     try {
@@ -125,7 +125,7 @@ try {
       performance.now = () => 1000
       card.dispatchEvent(new PointerEvent('pointerenter'))
       await new Promise(resolve => setTimeout(resolve, 30))
-      const samples = [1499,1500,1541,1542].map(t => { tick(t); return Number(flash.style.opacity) })
+      const samples = [1499,1500,1541,1542].map(t => { tick(t); return Number(!flash.hidden) })
       card.dispatchEvent(new PointerEvent('pointerleave'))
       return samples
     } finally {

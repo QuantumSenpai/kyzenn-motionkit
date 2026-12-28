@@ -94,10 +94,14 @@ $.global.KyzennMotionKit = (function () {
         for (i = 0; i < layers.length; i++) {
           l = layers[i];
           ids.push(l.id);
-          if(ownerCandidate && layers.length===1 && l.hasAudio && l.source instanceof FootageItem &&
-            l.source.file && !l.source.useProxy && !l.timeRemapEnabled && l.stretch===100 && !l.locked){
-            c.audioPath=l.source.file.fsName;
-            ids.push(l.source.id,l.startTime,l.inPoint,l.outPoint,comp.workAreaStart,comp.workAreaDuration);
+          if(ownerCandidate && layers.length===1 && !l.locked && l.hasAudio){
+            var audio=audioSource(l);
+            if(audio.path){
+              c.audioPath=audio.path;
+              c.audioSize=audio.size;
+              c.audioDuration=audio.duration;
+              ids.push(audio.id,audio.zero,audio.rate,audio.first,audio.end,comp.workAreaStart,comp.workAreaDuration);
+            }else c.audioIssue=audio.issue;
           }
           if (typeof l.id === 'number') c.spans.push({
             id:l.id, index:l.index, name:String(l.name || 'Layer').slice(0,100),
@@ -106,7 +110,7 @@ $.global.KyzennMotionKit = (function () {
             protectedLayer:!!(l.parent || l.hasTrackMatte || l.isTrackMatte || l.timeRemapEnabled ||
               l.adjustmentLayer || l.stretch !== 100 || l.locked || l.threeDLayer)
           });
-          if (l.locked || !(l instanceof AVLayer) || (!l.enabled && !l.nullLayer && !(l.hasAudio && l.audioEnabled)) || l.threeDLayer)
+          if (l.locked || !(l instanceof AVLayer || (typeof TextLayer!=='undefined' && l instanceof TextLayer)) || (!l.enabled && !l.nullLayer && !(l.hasAudio && l.audioEnabled)) || l.threeDLayer)
             c.issue = 'Select unlocked, visible 2D AV layers';
           props = l.selectedProperties;
           if (props.length > 64) {
@@ -265,7 +269,7 @@ $.global.KyzennMotionKit = (function () {
             var item = effects[i], match = String(item.matchName || '');
             if (!match || match.length > 160) continue;
             var info = {slot:i,matchName:match, displayName:String(item.displayName || match).slice(0,160), version:String(item.version || '').slice(0,64)};
-            if (/^(PEDG2?|BCC_(DIRECTIONALBLUR|VIDEOGLITCH|CHROMATICABERRATION|GLOW)|S_(BlurMoCurves|Shake|Glow|DistortRGB|WarpChroma|Flicker|Blur|Rays))$/.test(match) || /^ADBE (Mosaic|Glo2|Geometry2|Gaussian Blur 2|Motion Blur|Turbulent Displace|Optics Compensation|Invert|Offset)$/.test(match)) ctx.effects.push(info);
+            if (/^(PEDG2?|BCC_(DIRECTIONALBLUR|VIDEOGLITCH|CHROMATICABERRATION|GLOW)|S_(HalfTone(Color|Rings)?|Invert|BlurMoCurves|Shake|Glow|DistortRGB|WarpChroma|Flicker|Blur|Rays))$/.test(match) || /^ADBE (Mosaic|Glo2|Geometry2|Gaussian Blur 2|Motion Blur|Turbulent Displace|Optics Compensation|Invert|Offset)$/.test(match)) ctx.effects.push(info);
             else if (others.length < 512) others.push(info);
           }
           ctx.effects = ctx.effects.concat(others).slice(0,512);

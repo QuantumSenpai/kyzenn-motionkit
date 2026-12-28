@@ -23,9 +23,16 @@ async function engine(){
         setInterpolationTypeAtKey(){},keyInTemporalEase(){return []},keyOutTemporalEase(){return []},
         easeWrites:0,setTemporalEaseAtKey(k,a,b){this.easeWrites++;this.ease[k-1]=[a,b]}}
     }
+    const parameters={S_HalfTone:{'Dots Frequency':51},S_HalfToneColor:{'Dots Frequency':51},S_HalfToneRings:{'Rings Frequency':51},
+      PEDG:{Radius:1,Exposure:2},BCC_GLOW:{'Mix with Original':16},S_Shake:{Amplitude:50,Frequency:51},S_Glow:{Brightness:50,'Glow Width':54},
+      S_BlurMoCurves:{'Z Dist':51,Rotate:52,'Shift X':53,'Shutter Duration':55},
+      S_DistortRGB:{Amount:50,'Warp Red':53,'Warp Blue':55},S_WarpChroma:{'Warp Amount':100,'To Z Dist':56}}
     function group(){
       const items={}
-      return {items,canAddProperty(){return true},property(n){return items[n]??=channel((n==='Color'||/^Map (Black|White) To$/.test(n))?[0,0,0,1]:/ADBE Scale|Levels|Point|Position|Shift|Text Blur|Text Scale/.test(n)?[100,100]:0,n)},
+      return {items,canAddProperty(){return true},property(n){
+          const id=parameters[this.matchName]?.[n]
+          if(id&&!items[n])items[n]={...channel(0,n),matchName:this.matchName+'-'+String(id).padStart(4,'0')}
+          return items[n]??=channel((n==='Color'||/^Map (Black|White) To$/.test(n))?[0,0,0,1]:/ADBE Scale|Levels|Point|Position|Text Blur|Text Scale/.test(n)?[100,100]:0,n)},
         addProperty(n){
           const node=group();node.matchName=n
           if(n==='BCC_GLOW')Object.assign(node.property('Mix with Original'),{hasMin:true,minValue:0,hasMax:true,maxValue:100})
@@ -48,7 +55,7 @@ async function engine(){
       duration:4,width:640,height:360,selectedLayers:[l],markerProperty:channel(null),workAreaStart:1,workAreaDuration:1,
       layers:{addNull(){return layer(99)},addSolid(){return layer(100)}}})
     var app={version:'26.5.0',project:{revision:1,activeItem:comp,selection:[]},
-      get effects(){scans++;return ['S_BlurMoCurves','S_Glow','S_Shake','S_Rays','S_DistortRGB','S_WarpChroma','S_Flicker','S_Blur','PEDG','BCC_DIRECTIONALBLUR','BCC_GLOW'].map(matchName=>({matchName,version:'fixture'}))},
+      get effects(){scans++;return ['S_HalfTone','S_HalfToneColor','S_HalfToneRings','S_BlurMoCurves','S_Glow','S_Shake','S_Rays','S_DistortRGB','S_WarpChroma','S_Flicker','S_Blur','PEDG','BCC_DIRECTIONALBLUR','BCC_GLOW'].map(matchName=>({matchName,version:'fixture'}))},
       beginUndoGroup(){groups.push('begin')},endUndoGroup(){groups.push('end')}}
   `)
   run(source)
@@ -58,8 +65,8 @@ async function engine(){
   return {host,run,box,apply}
 }
 test('catalog tracks have finite previews and complete endpoints',()=>{
-  assert.equal(Object.keys(studio).length,214)
-  assert.equal(new Set(Object.values(studio).map(r=>JSON.stringify(r))).size,214)
+  assert.equal(Object.keys(studio).length,241)
+  assert.equal(new Set(Object.values(studio).map(r=>JSON.stringify(r))).size,241)
   for(const [name,r] of Object.entries(studio)){
     const o=defaults(name)
     for(const a of Object.values(channels(o,name))){
@@ -232,7 +239,7 @@ test('camera, native shape trim paths, remove animation and non-empty folder tre
     l.g.numProperties=1;l.g.items[1]={name:'MK · Smooth Zoom In',remove(){removedFx=true}};
     var boxCam=null,boxShape=null,removedFx=false;`)
   await host.run()
-  assert.match(await host.service('structure','camera|0'),/MK · Camera/)
+  assert.match(await host.service('structure','camera|0'),/Camera created/)
   assert.ok(box.boxCam)
   assert.match(await host.service('structure','shape|14|circle'),/MK · circle/)
   assert.ok(box.boxShape)
@@ -438,7 +445,7 @@ test('dissolve requires overlapping footage and keys only the top layer',async()
 })
 test('provider inventory drift and unsupported controls fail without substituting effects',async()=>{
   const {box,run,host,apply}=await engine()
-  run('var installed=app.effects;Object.defineProperty(app,"effects",{value:installed});installed[1].version="changed"')
+  run('var installed=app.effects;Object.defineProperty(app,"effects",{value:installed});installed.find(e=>e.matchName==="S_Glow").version="changed"')
   await assert.rejects(apply('S_Glow'),/inventory changed/)
   assert.equal(box.groups.length,0)
   await host.run()
@@ -540,4 +547,58 @@ test('Cut Pulse splits at the touching edit and leaves clip Scale available for 
   assert.equal(amounts[1].times[0],1.5)
   assert.equal(amounts[1].values[0],15)
   assert.equal(box.l.g.items['ADBE Scale'],undefined)
+})
+
+test('AMV.6 transients survive opposite-phase stereo and alternating dynamics',async()=>{
+  const {waveform}=await import('../src/selected-audio.ts')
+  const data=new Float32Array(64000)
+  const expected=Array.from({length:8},(_,i)=>4000+i*8000)
+  expected.forEach((start,i)=>{
+    for(let k=0;k<2080;k++){
+      const t=k/16000
+      data[start+k]=(i%2?.052:.61)*Math.exp(-36*t)*Math.sin(2*Math.PI*t*(i%2?2400:85))
+    }
+  })
+  const inverse=data.map(x=>-x)
+  const job=await waveform({length:data.length,numberOfChannels:2,getChannelData:i=>i?inverse:data},()=>{},()=>false)
+  assert.deepEqual(beatSamples(job,75,110,false,false),expected)
+})
+
+test('nested trimmed audio maps to composition time and rejects overlapping stems',async()=>{
+  const {host,run,box}=await engine()
+  run(`var inner=layer(3);inner.hasAudio=inner.audioEnabled=true;inner.startTime=-.5;inner.inPoint=0;
+    l.hasAudio=l.audioEnabled=true;l.startTime=.5;l.inPoint=.5;l.stretch=150;
+    l.source=Object.assign(new CompItem(),{numLayers:1,layer(){return inner}})`)
+  await host.run()
+  assert.equal(host.context.audioPath,'/stem.wav')
+  await host.service('beats','detect|Composition|all|9|0|Beat|%2Fstem.wav|4000,12000,20000')
+  assert.deepEqual([...box.comp.markerProperty.times],[.875,1.625])
+  run('l.source.numLayers=2')
+  await host.run()
+  assert.match(host.context.audioIssue,/Multiple audio/)
+})
+
+test('nearest beat stacks honor comp frames, effect order, and stack ownership',async()=>{
+  for(const fps of [23.976,30,60])for(const frames of [1,2,3]){
+    const {host,run,box}=await engine()
+    run(`comp.frameRate=${fps};comp.frameDuration=1/comp.frameRate;var hit;
+      comp.layers.addSolid=()=>hit=layer(80);
+      var mark=new MarkerValue("Hit");mark.setParameters({motionKitBeat:"v1"});comp.markerProperty.setValueAtTime(24*comp.frameDuration,mark)`)
+    await host.run()
+    const name='Halftone Invert + Deep Glow'
+    const path=studioPacket(name,{...defaults(name),frames},'Nearest Beat')
+    await host.service('studio',path)
+    assert.ok(Math.abs(box.hit.inPoint*fps-24)<1e-6)
+    assert.ok(Math.abs(box.hit.outPoint*fps-24-frames)<1e-6)
+    assert.deepEqual([...box.effects].map(e=>e.matchName),['S_HalfTone','ADBE Invert','PEDG'])
+    assert.match(box.hit.comment,/MotionKit:PEDG/)
+    run('comp.selectedLayers=[hit];hit.g.numProperties=3;effects.forEach((fx,i)=>hit.g.items[i+1]=fx)')
+    await host.run()
+    await host.service('studio','replace|'+path.replace('dots=84','dots=75'))
+    assert.equal(box.effects[0].items['Dots Frequency'].value,75)
+    assert.equal(box.effects.length,3)
+    run('effects[0].items["Dots Frequency"].expression="value"')
+    await host.run()
+    await assert.rejects(host.service('studio','replace|'+path),/Unverified parameter/)
+  }
 })

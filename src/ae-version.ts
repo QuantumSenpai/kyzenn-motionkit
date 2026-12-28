@@ -1,4 +1,4 @@
-export const candidate = '0.3.0-amv.5'
+export const candidate = '0.3.0-amv.6'
 
 // Also embedded verbatim in host.jsx by the build. Keep this function ES3.
 export function aeVersion(raw: unknown) {

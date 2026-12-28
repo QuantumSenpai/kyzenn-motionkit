@@ -207,3 +207,14 @@ Installed the 18-file AE Owner build on AE 26.5.0. Installed tree matches dist/c
 The video skill required an uploaded file. OpenCode Browse supplied the YouTube transcript and visual samples at 0:21, 12:10, 14:12, 18:25, 21:42 and 23:27. No soundtrack analysis or downloaded footage. Native timing approximates the tutorial's Twixtor and Sapphire work. No external interpolation engine required. Earlier companion-based beat detection remains separate.
 
 94 Node tests, builds, ES3 and packaging checks passed. Synthetic AE checks included source slip, last visible frame, 23.976/30/60 fps, repeat rejection and joined clips. Packaged Chrome tested both graph drags, ramp routing, 24 layout probes, 56 folder layouts and 72 preview samples (dist/AMV.5-preview.png). Localhost full-page capture timed out once, then succeeded on retry. Chrome navigation p95 17.4 ms in a 360-click run. Both test servers stopped. Context Mode snapshot 11.9 KB kept out (3%). No live Adobe render, real CEP drag or host performance verification.
+### AMV.6 · AE Owner · 28 December 2026
+
+Updated graph dragging, local and nested audio analysis, impact combinations, typography, color correction, scene naming and plugin checks. Includes 25 AE-rendered preview stills. Other previews remain simulated. Raw AAC markers measured about 20 ms late.
+
+Earlier verification covered 97 Node tests, production builds, ES3, packaging, 66 successful AE studio actions, easing, velocity, individual precomps, nested WAV/MP4 markers and effect replacement. Chrome layout and performance checks passed. Resumed checks passed for packaging and 72 offline owner preview samples.
+
+Installed all 19 files from dist/MotionKit-AE-Owner-0.3.0-amv.6.zip (SHA-256 b0ab12d3dd31e3affdaacfc5c15f232edc9b20b170ed29a56d1781b958077081). Extracted archive and installation match dist/cep-owner. AMV.5 backup at ~/Library/Application Support/Adobe/CEP/MotionKit-backup.hOG4QwRn/previous matches its archive.
+
+Reopened MotionKit in AE 2026 and dragged both handles in Graph and pinned Browse. Both curves visibly responded. Restored the original curve, pin setting and Browse view without applying keys. Before and after checks confirmed no project file and only the empty Solids folder. No Adobe security changes.
+
+The 15-minute Chrome stability run completed 1,558 cycles and 117 demo cancellations. Final counts were 582 DOM nodes, 179 listeners, zero idle layouts and zero timers.

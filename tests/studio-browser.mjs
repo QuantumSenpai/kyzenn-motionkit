@@ -18,7 +18,7 @@ try{
       cb(JSON.stringify({id,command,status:'ok',summary:'Synthetic',context:{name:'Fixture',version:'26.5.0',token:'1/1/1/0/1',
         effects,selection:{layers:1,keys:0,clips:0},comp:{name:'Fixture',width:640,height:360,fps:24,duration:10},time:0}}))
     }}
-  },allCatalogItems().filter(i=>i.pluginMatch).map(i=>({matchName:i.pluginMatch,version:'fixture'})))
+  },[...new Set(allCatalogItems().map(i=>i.pluginMatch).filter(Boolean))].map(matchName=>({matchName,version:'fixture'})))
   const btn=name=>page.getByRole('button',{name,exact:true})
   const select=(label,v)=>page.getByLabel(label,{exact:true}).selectOption(v)
   await page.goto(pathToFileURL(process.argv[2] || 'dist/cep-owner/index.html').href)
@@ -67,7 +67,7 @@ try{
   await page.reload()
   assert.equal(await btn('Get Started').count(),0)
   await folder('one-framers')
-  await card('Glitch').click()
+  await card('Scanline Glitch').click()
   await folder('text')
   await card('Smooth Character Reveal').click({button:'right'})
   await select('Phase','Animate In')
@@ -80,14 +80,14 @@ try{
   assert.equal(await page.getByLabel('Placement',{exact:true}).inputValue(),'Playhead End')
   const commands=first.concat(await page.evaluate(()=>window.commands))
   assert.deepEqual(commands.map(([op,data])=>[op,...data.split('|').slice(0,4)]),[
-    ['studio','Smooth Zoom In','0','12','0'],['studio','Glitch','1','1','0'],
+    ['studio','Smooth Zoom In','0','12','0'],['studio','Scanline Glitch','1','1','0'],
     ['studio','Smooth Character Reveal','1','16','0'],['studio','Smooth Character Reveal','1','16','1'],
     ['studio','Smooth Fade In','1','18','0']])
   await page.setViewportSize({width:1000,height:700})
   const visible=allCatalogItems().filter(item=>item.studioName).map(item=>item.id)
-  assert.ok(visible.length<=32 && visible.includes('Cut Pulse'))
+  assert.ok(visible.length===69 && visible.includes('Cut Pulse'))
   const unseen=new Set(visible)
-  for(const id of ['transitions','effects','one-framers','text','audio']){
+  for(const id of ['transitions','effects','one-framers','text','color','plugins','audio']){
     await folder(id)
     for(const name of await page.locator('.mk-card').evaluateAll(cards=>cards.map(el=>el.dataset.preset))){
       if(!unseen.delete(name))continue

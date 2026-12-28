@@ -1,3 +1,33 @@
+// Map the active source clock through nested trims, slips and positive stretch.
+function audioSource(layer){
+  var zero=0,rate=1,first=layer.inPoint,end=layer.outPoint,budget=512;
+  for(var depth=0;depth<12;depth++){
+    var src=layer.source;
+    if(!src || src.useProxy || layer.timeRemapEnabled || !(layer.stretch>0))
+      return {issue:'Select the original audio inside the retimed or proxy layer'};
+    first=Math.max(first,zero+rate*layer.inPoint);
+    end=Math.min(end,zero+rate*layer.outPoint);
+    zero+=rate*layer.startTime;
+    rate*=layer.stretch/100;
+    if(src instanceof FootageItem && src.file && !src.footageMissing)
+      return {path:src.file.fsName,id:src.id,zero:zero,rate:rate,first:first,end:end,
+        size:src.file.length||0,duration:src.duration||0};
+    if(!(src instanceof CompItem) || src.numLayers>budget)break;
+    budget-=src.numLayers;
+    var next=null,solo=false,i;
+    for(i=1;i<=src.numLayers;i++)if(src.layer(i).solo)solo=true;
+    for(i=1;i<=src.numLayers;i++){
+      var child=src.layer(i);
+      if(!child.hasAudio || !child.audioEnabled || (solo && !child.solo) ||
+        zero+rate*child.inPoint>=end || zero+rate*child.outPoint<=first)continue;
+      if(next)return {issue:'Multiple audio layers. Solo the song inside the precomp or select it directly'};
+      next=child;
+    }
+    if(!next)break;
+    layer=next;
+  }
+  return {issue:'Select a song, a video with audio, or a precomp with one audible source'};
+}
 function isBeat(marker){
   return marker.getParameters().motionKitBeat==='v1';
 }
@@ -5,11 +35,11 @@ function beatTask(c,raw){
   var f=raw.split('|'),op=f[0],layer=c.selectedLayers[0],markers=f[1]==='Composition'?c.markerProperty:layer && layer.property('ADBE Marker'),
     i,t,owned=[],dest=null,points=[],label=Number(f[3]),offset=Number(f[4]),prefix=f[5];
   check(markers && markers.numKeys<=4096 && /^(Layer|Composition)$/.test(f[1]) &&
-    (f[1]==='Composition'||c.selectedLayers.length===1 && !layer.locked),'Choose one unlocked layer or composition');
+    (f[1]==='Composition'||(c.selectedLayers.length===1 && !layer.locked)),'Choose one unlocked layer or composition');
   check(/^(clear|next|previous|detect)$/.test(op),'Unknown marker command');
   for(i=1;i<=markers.numKeys;i++)if(isBeat(markers.keyValue(i))){
     owned.push(i);t=markers.keyTime(i);
-    if(op==='previous' && t<c.time-.00001 || op==='next' && dest===null && t>c.time+.00001)dest=t;
+    if((op==='previous' && t<c.time-.00001) || (op==='next' && dest===null && t>c.time+.00001))dest=t;
   }
   if(op==='next'||op==='previous'){
     check(dest!==null,'No further MotionKit beat');
@@ -20,17 +50,17 @@ function beatTask(c,raw){
     for(i=owned.length-1;i>=0;i--)markers.removeKey(owned[i]);
     return owned.length+' MotionKit beats removed';
   };
-  check(f.length===8 && c.selectedLayers.length===1 && layer.hasAudio && layer.source instanceof FootageItem &&
-    layer.source.file && layer.source.file.fsName===decodeURIComponent(f[6]) && !layer.source.useProxy &&
-    !layer.locked && layer.stretch===100 && !layer.timeRemapEnabled,'Selected audio source changed');
+  check(f.length===8 && c.selectedLayers.length===1 && layer.hasAudio && !layer.locked,'Select one unlocked audio layer');
+  var audio=audioSource(layer);
+  check(audio.path && audio.path===decodeURIComponent(f[6]),'Selected audio source changed');
   check(/^(work|all)$/.test(f[2]) && label>=0 && label<=16 && label%1===0 && Math.abs(offset)<=2000 &&
     prefix.length<=40 && !/[\r\n]/.test(prefix),'Invalid marker options');
-  var samples=f[7].split(','),first=Math.max(0,layer.inPoint,f[2]==='work'?c.workAreaStart:0),
-    end=Math.min(c.duration,layer.outPoint,f[2]==='work'?c.workAreaStart+c.workAreaDuration:c.duration);
+  var samples=f[7].split(','),first=Math.max(0,audio.first,f[2]==='work'?c.workAreaStart:0),
+    end=Math.min(c.duration,audio.end,f[2]==='work'?c.workAreaStart+c.workAreaDuration:c.duration);
   check(samples.length<=2048,'Too many beats');
   for(i=0;i<samples.length;i++){
     check(/^\d{1,9}$/.test(samples[i]) && (!i || Number(samples[i])>Number(samples[i-1])),'Invalid beat samples');
-    t=layer.startTime+Number(samples[i])/16000;
+    t=audio.zero+audio.rate*Number(samples[i])/16000;
     if(t<first || t>=end)continue;
     t=Math.round((t+offset/1000)/c.frameDuration)*c.frameDuration;
     if(t<first || t>=end || (points.length && points[points.length-1]===t) ||

@@ -1,4 +1,4 @@
-import {placement} from './studio.ts'
+import {placement as studioPlacement} from './studio.ts'
 import {sampleStills} from './mock.ts'
 import {collection} from './studio-panel.tsx'
 import {useState,useRef} from 'preact/hooks'
@@ -11,6 +11,7 @@ export const effectLabels=Object.keys(kinds) as (keyof typeof kinds)[]
 const labels=effectLabels
 const builtins=['Mosaic','Glo2','Geometry2','Gaussian Blur 2','Motion Blur'].map(n=>({matchName:'ADBE '+n,version:'demo'}))
 type Intent=Parameters<typeof treatment>[0]
+const placement=studioPlacement.slice(0,5)
 const anchors:Intent['placement'][]=['playhead','finish','center','start','end']
 const defaults:Intent={kind:'pixel',mode:'builtin',placement:'playhead',scope:'stack',seed:24,frames:12,hz:4,amplitude:.04,decay:2,x:[1,.65,0],y:[.6,1,0]}
 type Name=keyof typeof kinds
@@ -24,7 +25,7 @@ function storeValues(name:Name,value:Intent){
 }
 const categoryOf=(name:Name)=> (Object.keys(recipes) as (keyof typeof recipes)[]).find(c=>Object.hasOwn(recipes[c],name))!
 function initial(name:Name):Intent{
- return {...defaults,placement:anchors[placement.indexOf(prefs.placement)],kind:kinds[name],frames:name==='Burst'?4:categoryOf(name)==='Transitions'?8:12}
+ return {...defaults,placement:anchors[placement.indexOf(prefs.placement)]||defaults.placement,kind:kinds[name],frames:name==='Burst'?4:categoryOf(name)==='Transitions'?8:12}
 }
 export function showEffect(name:string,pinned=false){
  if(!Object.hasOwn(kinds,name))return

@@ -91,7 +91,7 @@ export function rhythm(job: Work, t: Timeline, s: Rhythm) {
 }
 
 // The companion returns positive energy changes, in sample order at 16 kHz.
-export function beatSamples(job:Work,sensitivity:number,spacing:number,strong:boolean,bass:boolean) {
+export function beatSamples(job:Pick<Work,'task'|'state'|'result'>,sensitivity:number,spacing:number,strong:boolean,bass:boolean) {
   if(job.task!=='Music'||job.state!=='Completed'||job.result.mode!=='onsets'||job.result.rate!=='16000'||
     !Number.isInteger(spacing)||spacing<50||spacing>2000||!(sensitivity>=0&&sensitivity<=100)||
     !/^\d+$/.test(job.result.samples)||job.result.hits.length>2_000_000)throw Error('Invalid music analysis')

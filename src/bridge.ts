@@ -39,7 +39,7 @@ export type Output = {
   placement?: number
 }
 type Span = {id:number; name:string; index:number; start:number; end:number; offset:number; protectedLayer:boolean}
-type Snapshot = ProjectContext & { token: string; version: string; curve?: number[]; time?: number; audioPath?: string; spans?: Span[]; effects?: {matchName:string;version:string;displayName?:string}[] }
+type Snapshot = ProjectContext & { token: string; version: string; curve?: number[]; time?: number; audioPath?: string; audioIssue?: string; audioSize?: number; audioDuration?: number; spans?: Span[]; effects?: {matchName:string;version:string;displayName?:string}[] }
 const empty = (): Snapshot => ({
   name: '',
   version: '',
@@ -235,6 +235,9 @@ export class AfterEffects implements HostAdapter {
             ![p.width,p.height].every(v => Number.isFinite(v) && v>0)))) ||
         !Number.isInteger(ctx.selection?.layers) ||
         !Number.isInteger(ctx.selection?.keys) || ctx.selection.layers<0 ||ctx.selection.keys<0 ||
+        (ctx.audioIssue!==undefined && (typeof ctx.audioIssue!=='string'||ctx.audioIssue.length>256)) ||
+        (ctx.audioSize!==undefined && (!Number.isSafeInteger(ctx.audioSize)||ctx.audioSize<0)) ||
+        (ctx.audioDuration!==undefined && (!Number.isFinite(ctx.audioDuration)||ctx.audioDuration<0)) ||
         (ctx.audioPath!==undefined && (typeof ctx.audioPath!=='string'||ctx.audioPath.length>4096)) ||
         (ctx.time!==undefined&&!Number.isFinite(ctx.time)) ||
         (ctx.comp && (typeof ctx.comp.name!=='string'||![ctx.comp.fps,ctx.comp.duration,ctx.comp.width,ctx.comp.height].every(n=>Number.isFinite(n)&&n>0)))||

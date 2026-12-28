@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'preact/hooks'
 import type { CatalogItem, PresetKind } from './browser-catalog.ts'
-import { strokes, channels, defaults, cutTrack, legacyOptions, sample, studio, type Options } from './studio.ts'
+import { impacts, grades, strokes, channels, defaults, cutTrack, legacyOptions, sample, studio, type Options } from './studio.ts'
 import { clamp, curves, ease } from './math.ts'
 import type { Curve } from './contracts.ts'
 import { prefs, native } from './state.ts'
@@ -8,6 +8,8 @@ import { sampleStills } from './mock.ts'
 
 // Shared options cache per preset so Edit tweaks reflect immediately in Browse thumbnails
 export const presetOptions = new Map<string, Options>()
+// Default AE renders, row-major in impact/grade order. Custom settings use simulation.
+const renders=Object.keys({...impacts,...grades})
 const studioOrder = new Map(Object.keys(studio).map((k, i) => [k, i]))
 
 export function getPresetOptions(name: string, exit = false): Options {
@@ -60,6 +62,10 @@ function ImagePreview({ item, playing, settings }: {
   const flashRef = useRef<HTMLDivElement>(null)
   const scanRef = useRef<HTMLDivElement>(null)
   const isHit = item.kind === 'one-framer'
+  const tile=renders.indexOf(item.id)
+  const rendered=tile>=0 && settings.gain===1 && settings.blur===1 &&
+    JSON.stringify(settings.tracks)===JSON.stringify(studio[item.id].tracks)
+  const still=useRef<HTMLDivElement>(null)
   const tint = studio[item.id]?.tint
   const filterId = 'duotone-' + studioOrder.get(item.id)
   const low = prefs.performance === 'Eco'
@@ -71,6 +77,7 @@ function ImagePreview({ item, playing, settings }: {
     const scan = scanRef.current
     if (!stage || !shot) return
 
+    if(rendered && !isHit)return
     const tracks = channels({ ...settings, reverse: false },item.id)
     const { curve, reverse } = settings
     const profile=studio[item.id]
@@ -120,6 +127,10 @@ function ImagePreview({ item, playing, settings }: {
           )
       const hue = at('red', t) * 2.2 + at('rgb', t) * 68 + at('chroma', t) * 44
       const filterParts = bright===1 ? [] : [`brightness(${bright.toFixed(2)})`]
+      if (profile?.group==='Color Correction') {
+        filterParts.push('contrast('+(1+at('contrast',t)/100+at('sharp',t)/240)+')')
+        if(tint)filterParts.push('grayscale('+at('tone',t)/100+') url(#'+filterId+')')
+      }
       if (blurPx > 0.2) filterParts.push(`blur(${blurPx.toFixed(1)}px)`)
       if (Math.abs(hue) > 1) filterParts.push(`hue-rotate(${hue.toFixed(0)}deg) saturate(1.4)`)
       shot!.style.filter = filterParts.join(' ')
@@ -135,13 +146,17 @@ function ImagePreview({ item, playing, settings }: {
 
     let previousPhase = -1
     function paintHit(phase: number) {
-      const inHit = phase >= 0.5 && phase < 0.5 + frame / cycleMs
+      const inHit = phase >= 0.5 && phase < 0.5 + settings.frames * frame / cycleMs
       const state = inHit ? 1 : phase < 0.5 ? 0 : 2
       if (state === previousPhase) return
       previousPhase = state
       const idx = playing ? Number(phase>=.5) : first
       if (shot!.getAttribute('src') !== sampleStills[idx]) shot!.src = sampleStills[idx]
       const v = (k: string) => (tracks[k] ? tracks[k][0] : 0)
+      if(still.current){
+        still.current.hidden=!inHit
+        return
+      }
       if (!inHit) {
         shot!.style.transform = 'scale(1)'
         shot!.style.filter = 'none'
@@ -159,7 +174,7 @@ function ImagePreview({ item, playing, settings }: {
       if (v('exposure')) parts.push(`brightness(${(1 + v('exposure') * 0.65).toFixed(2)})`)
       if (v('glow') && !tint) parts.push(`brightness(${(1 + v('glow') * 0.36).toFixed(2)}) contrast(1.25)`)
       if (v('contrast')) parts.push(`contrast(${(1 + v('contrast') / (tint ? 110 : 45)).toFixed(2)})`)
-      if (v('sharp')) parts.push(`contrast(1.45) saturate(1.2)`)
+      if (v('sharp')) parts.push('contrast('+(1+v('sharp')/160)+')')
       if (v('poster')) parts.push('contrast(2.1) saturate(1.55)')
       if (v('red') || v('blue') || v('green')) parts.push(`hue-rotate(${(v('red') * 2.4 - v('blue') * 1.8).toFixed(0)}deg) saturate(2.1)`)
       if (playing && !low && (v('blur') || v('radial'))) parts.push(`blur(${Math.min(8, (v('blur') + v('radial') * 2) / 14).toFixed(1)}px)`)
@@ -232,7 +247,7 @@ function ImagePreview({ item, playing, settings }: {
       window.removeEventListener('blur', stop)
       document.removeEventListener('visibilitychange', stop)
     }
-  }, [item.id, playing, settings, isHit, low])
+  }, [item.id, playing, settings, isHit, low, rendered])
 
   const trace = useMemo(() => {
     const zoom = !playing && studio[item.id]?.group.endsWith('Zooms') && settings.tracks.z
@@ -258,6 +273,8 @@ function ImagePreview({ item, playing, settings }: {
       <img ref={imgRef} src={sampleStills[0]} alt="" loading="lazy" decoding="async" style="position:relative" />
       <div ref={flashRef} class="mk-flash-layer" />
       <div ref={scanRef} class="mk-scan-layer" />
+      {rendered && <div class="mk-render" ref={still} title="AE 26.5 · default render"
+        style={{backgroundImage:'url(./amv6.webp)',backgroundPosition:(tile%5*25)+'% '+(Math.floor(tile/5)*25)+'%'}}/>}
       {trace && <svg class="mk-zoom-trace" viewBox="0 0 54 24" aria-hidden="true">
         <polyline points={trace} stroke="white" stroke-width="1.5" fill="none"/>
       </svg>}

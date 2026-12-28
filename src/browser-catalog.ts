@@ -1,4 +1,4 @@
-import { pluginId, studio } from './studio.ts'
+import { impacts, grades, pluginId, studio } from './studio.ts'
 import type { PresetRecipe } from './contracts.ts'
 
 export type PresetKind = 'transition' | 'effect' | 'text' | 'one-framer' | 'audio' | 'shape' | 'graph'
@@ -91,11 +91,11 @@ for (const [name, r] of Object.entries(studio)) {
       ? 'one-framer'
       : isAudio
         ? 'audio'
-        : isPlugin
+        : isPlugin || r.group==='Color Correction'
           ? 'effect'
           : 'transition'
   const provider: 'S' | 'DG' | 'BCC' | undefined = isPlugin ? (name === 'Deep Glow' ? 'DG' : name.startsWith('BCC+') ? 'BCC' : 'S') : undefined
-  const pluginMatch = isPlugin ? pluginId(name) : undefined
+  const pluginMatch = isPlugin ? pluginId(name) : r.plugins?.[0]
   registerItem({
     id: name,
     name,
@@ -188,8 +188,10 @@ export const folderTree: FolderNode[] = [
     { id:'transitions/shake', label:'Shake', icon:'folder', items:['Smooth Handheld','Soft Impact','Micro Shake'] },
   ]},
   { id:'effects', label:'Effects', icon:'effects', items:['Directional Blur','Radial Blur Transition','Glow Burst','Exposure Burst'] },
-  { id:'text', label:'Text', icon:'text', items:['Smooth Character Reveal','Smooth Fade Up','Word-by-Word Pop','Cinematic Blur','cmd:Subtitle Styling'] },
-  { id:'one-framers', label:'One Framers', icon:'flash', items:['White Impact','Black Impact','Glitch','Ultraviolet Hit','Ice Negative Hit','Signal Tear Hit'] },
+  { id:'text', label:'Text', icon:'text', items:['Smooth Character Reveal','Smooth Fade Up','Word-by-Word Pop','Cinematic Blur','Cinematic Word Reveal','Beat Scale','Tracking Reveal','Velocity Text','Impact Typography','Character Drift','Beat-Synced Words','Minimal Subtitle','Mask Reveal','Stretch Reveal','RGB Text Impact','Glitch Reveal','Slow Tracking Expansion','Smooth Tracking Exit','cmd:Subtitle Styling'] },
+  { id:'one-framers', label:'One Framers', icon:'flash', items:[...Object.keys(impacts),'Signal Tear Hit'] },
+  { id:'color', label:'Color Correction', icon:'effects', items:Object.keys(grades) },
+  { id:'plugins', label:'Plug-ins', icon:'effects', items:['S_Shake','S_BlurMoCurves','S_Glow','S_DistortRGB','S_WarpChroma','Deep Glow','BCC+ Glow'] },
   { id:'audio', label:'Audio', icon:'audio', children:[
     { id:'audio/beats', label:'Beat Markers', icon:'folder', items:beatItems.map(([id])=>id) },
     { id:'audio/fades', label:'Fades', icon:'folder', items:['Smooth Fade In','Smooth Fade Out'] },

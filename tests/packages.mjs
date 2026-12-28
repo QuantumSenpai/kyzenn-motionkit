@@ -25,7 +25,7 @@ for (const asset of [
   'index.html',
   'panel.js',
   'panel.css',
-  'dusk.svg','metro.svg','night.webp','ember.webp',
+  'dusk.svg','metro.svg','night.webp','ember.webp','amv6.webp',
   ...Array.from({ length: 8 }, (_, i) => 'photos/' + i + '.jpg'),
 ])
   await access('dist/cep/' + asset)
