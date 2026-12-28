@@ -63,6 +63,8 @@ try {
   await page.goto(url)
   await page.locator('.mk-grid .mk-card').first().waitFor()
 
+  assert.equal(await page.locator('.mk-intro').count(),1)
+  await page.locator('.mk-intro').waitFor({state:'hidden'})
   // 1. Capture full-width Browse view (1200x800)
   await page.screenshot({ path: '/private/tmp/mk-redesign-browse-1200.png' })
 
@@ -215,12 +217,33 @@ try {
   await page.getByLabel('Graph only on startup').check()
   await page.reload()
   await page.locator('.mk-graph-only .graph').waitFor()
+  async function dragCurve(selector) {
+    const graph=page.locator(selector)
+    const handle=graph.locator('.handle').first()
+    const before=await handle.getAttribute('aria-valuetext')
+    const box=await graph.boundingBox()
+    await page.mouse.move(box.x+box.width*.18,box.y+box.height*.8)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width*.45,box.y+box.height*.63,{steps:8})
+    await page.mouse.up()
+    const after=await handle.getAttribute('aria-valuetext')
+    assert.notEqual(before,after)
+    assert.ok(Math.abs(Number(after.split(',')[0])-.44)<.035)
+  }
+  await dragCurve('.mk-graph-only .graph')
   await page.getByLabel('Graph only on startup').uncheck()
   await page.getByRole('tab',{name:'Browse'}).click()
   await page.locator('.mk-pinned-graph .handle').first().waitFor()
+  await page.locator('.mk-pinned-graph .handle').first().press('ArrowLeft')
+  await dragCurve('.mk-pinned-graph .graph')
   await page.getByRole('tab',{name:'Graph'}).click()
   await page.getByLabel('Pin in Browse & Edit').uncheck()
   await page.getByRole('tab',{name:'Browse'}).click()
+
+  await page.getByLabel('Pixel Motion').check()
+  await page.getByRole('button',{name:'Velocity + Zoom'}).click()
+  await page.waitForFunction(()=>window.__commands.some(([op,path])=>op==='structure'&&path==='velocity|1|1'))
+  await page.reload()
 
   // 14. Test startup error diagnostic & Refresh focus preservation
   const refreshBtn = page.locator('.mk-refresh-btn').first()

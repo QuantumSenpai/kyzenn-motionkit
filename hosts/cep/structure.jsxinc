@@ -2,6 +2,58 @@ var compositions=[];
 function structureTask(c,raw,target,checked){
   var f=raw.split('|'),op=f[0],frames=Number(f[1]),layers=target?[target]:c.selectedLayers.slice(0),n=layers.length,i,
     start=c.duration,end=0,top,roots=[],ids={},common,x=0,y=0;
+  if(op==='velocity'){
+    check(/^velocity\|(0|1)\|(0|1)$/.test(raw) && n && n<=32,'Select 1–32 video layers or precomps');
+    var plans=[],step=c.frameDuration,pixel=f[2]==='1';
+    if(pixel)check(typeof FrameBlendingType!=='undefined' && FrameBlendingType.PIXEL_MOTION!==undefined,'Pixel Motion unavailable');
+    for(i=0;i<n;i++){
+      var clip=layers[i],first=clip.inPoint,last=clip.outPoint-step;
+      check(clip instanceof AVLayer && clip.enabled && !clip.locked && !clip.threeDLayer &&
+        !clip.adjustmentLayer && clip.canSetTimeRemapEnabled && !clip.timeRemapEnabled &&
+        clip.source && !clip.source.footageMissing && clip.stretch===100,'Use unlocked 2D video without existing remapping or stretch');
+      check(last-first>=5*step-.00001 && first>=clip.startTime-.00001 && last-clip.startTime<clip.source.duration,
+        'Choose at least six frames within the source');
+      var scaleProp=frames?editable(prop(clip,'Scale')):null;
+      plans.push({clip:clip,first:first,last:last,end:clip.outPoint,offset:clip.startTime,scale:scaleProp?scaleProp.value:null});
+    }
+    return function(){
+      for(var j=0;j<plans.length;j++){
+        var job=plans[j],layer=job.clip,span=job.last-job.first;
+        layer.timeRemapEnabled=true;
+        var remap=layer.property('ADBE Time Remapping');
+        check(remap && remap.numKeys===2 && !remap.expression,'Unexpected remap keys');
+        // Keep one key alive while replacing AE defaults. Never sample the exclusive out point.
+        var mid=job.first+span/2;
+        remap.setValueAtTime(mid,mid-job.offset);
+        for(var k=remap.numKeys;k>=1;k--)if(Math.abs(remap.keyTime(k)-mid)>.00001)remap.removeKey(k);
+        remap.setValueAtTime(job.first,job.first-job.offset);
+        remap.setValueAtTime(job.last,job.last-job.offset);
+        check(remap.numKeys===3,'Remap key count mismatch');
+        for(k=1;k<=3;k++){
+          var speed=k===2?new KeyframeEase(.4,65):new KeyframeEase(6,6);
+          remap.setInterpolationTypeAtKey(k,KeyframeInterpolationType.BEZIER,KeyframeInterpolationType.BEZIER);
+          remap.setTemporalEaseAtKey(k,[speed],[speed]);
+          check(Math.abs(remap.keyValue(k)-(remap.keyTime(k)-job.offset))<.00001,'Remap timing mismatch');
+        }
+        layer.outPoint=job.end;
+        if(pixel){
+          layer.frameBlendingType=FrameBlendingType.PIXEL_MOTION;
+          check(layer.frameBlendingType===FrameBlendingType.PIXEL_MOTION,'Pixel Motion unavailable for this clip');
+        }
+        if(job.scale){
+          var scale=prop(layer,'Scale'),delta=[job.scale[0]*3/7,job.scale[1]*3/7],zoom=[.09,.41,.9,.48];
+          scale.setValueAtTime(job.first,job.scale);
+          scale.setValueAtTime(job.last,[job.scale[0]+delta[0],job.scale[1]+delta[1]]);
+          scale.setTemporalEaseAtKey(1,scale.keyInTemporalEase(1),temporal(zoom,delta,span,false));
+          scale.setTemporalEaseAtKey(2,temporal(zoom,delta,span,true),scale.keyOutTemporalEase(2));
+          check(scale.numKeys===2 && Math.abs(scale.keyValue(2)[0]-job.scale[0]*10/7)<.001,'Zoom mismatch');
+        }
+        check(Math.abs(layer.outPoint-job.end)+Math.abs(layer.inPoint-job.first)<.00001,'Layer trim changed');
+      }
+      if(pixel){c.frameBlending=true;check(c.frameBlending,'Enable composition frame blending');}
+      return 'Time Remap'+(frames?' + Scale':'')+' · '+n+' layers';
+    };
+  }
   if(op==='each'){
     check(!target && n && n<=64 && /^each\|(selection|adjust|move|camera)\|0$/.test(raw),'Select 1–64 layers for individual tools');
     layers.sort(function(a,b){return b.index-a.index;});

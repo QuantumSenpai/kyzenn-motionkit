@@ -35,7 +35,15 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
   const [value, set] = useState(''),
     drag = useRef(-1),frame=useRef(0)
   const [,redraw]=useState(0)
-  useEffect(()=>()=>cancelAnimationFrame(frame.current),[])
+  useEffect(()=>{
+    window.addEventListener('blur', finish)
+    window.addEventListener('pointerup', finish)
+    return () => {
+      window.removeEventListener('blur', finish)
+      window.removeEventListener('pointerup', finish)
+      cancelAnimationFrame(frame.current)
+    }
+  },[])
   const draft=useRef('')
   function persistCurve(){
     const raw=JSON.stringify(p)
@@ -63,7 +71,8 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
     c[i + 1] = clamp(y, -1, 2)
     put(c)
   }
-  const scale = 78 / Math.max(0.5, Math.abs(c[1] - 0.5), Math.abs(c[3] - 0.5))
+  const heldScale = useRef(0)
+  const scale = drag.current >= 0 ? heldScale.current : 78 / Math.max(0.5, Math.abs(c[1] - 0.5), Math.abs(c[3] - 0.5))
   const y = (n: number) => 100 + (0.5 - n) * scale
   function at(t: number) {
     return p.reverse === 'On' ? 1 - ease(1 - t, mode, c) : ease(t, mode, c)
@@ -79,6 +88,21 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
       class="graph"
       viewBox="0 0 300 200"
       preserveAspectRatio="none"
+      onPointerDown={(e) => {
+        if (procedural || !e.isPrimary || e.button !== 0 || drag.current >= 0) return
+        e.preventDefault()
+        const svg = e.currentTarget
+        const handles = Array.from(svg.querySelectorAll<SVGCircleElement>('.handle'))
+        const distances = handles.map(el => {
+          const r = el.getBoundingClientRect()
+          return Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)
+        })
+        const nearest = distances[0] <= distances[1] ? 0 : 1
+        heldScale.current = scale
+        drag.current = nearest * 2
+        handles[nearest].focus({preventScroll:true})
+        try { svg.setPointerCapture(e.pointerId) } catch { /* Continue inside the graph in older CEP hosts. */ }
+      }}
       onPointerMove={(e) => {
         const i = drag.current
         if (i < 0) return
@@ -134,15 +158,10 @@ export function CurveEditor({ compact = false }: { compact?: boolean }) {
                 aria-valuemax={1}
                 cx={20 + 260 * c[i]}
                 cy={y(c[i + 1])}
-                r="8"
+                r={compact ? 12 : 9}
                 fill="#191919"
                 stroke="var(--info)"
                 stroke-width="3"
-                onPointerDown={(e) => {
-                  e.currentTarget.focus()
-                  drag.current = i
-                  e.currentTarget.ownerSVGElement!.setPointerCapture(e.pointerId)
-                }}
                 onKeyDown={(e) => {
                   if (e.key.startsWith('Arrow')) {
                     e.preventDefault()

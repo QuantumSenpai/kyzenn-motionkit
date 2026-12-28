@@ -295,6 +295,12 @@ function App() {
         (prefs.reduce || prefs.performance === 'Eco' ? ' reduce' : '')
       }
     >
+      {!prefs.reduce && <div class="mk-intro" aria-hidden="true">
+        <svg viewBox="0 0 28 20" fill="currentColor">
+          <path d="M0 18L7 2H12L5 18Z"/><path d="M8 18L15 2H20L13 18Z"/><path d="M16 18L23 2H28L21 18Z"/>
+        </svg>
+        <strong>MotionKit</strong>
+      </div>}
       {/* Row 1: Compact Adobe-style panel header */}
       <header class="mk-header">
         <div class="mk-header-left">
@@ -589,7 +595,13 @@ if (native) {
     void syncContext(false)
   })
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void syncContext(false)
+    if (!document.hidden) {
+      document.querySelector('.mk-intro')?.getAnimations({subtree:true}).forEach(animation => {
+        animation.currentTime = 0
+        animation.play()
+      })
+      void syncContext(false)
+    }
   })
   void refresh()
 }

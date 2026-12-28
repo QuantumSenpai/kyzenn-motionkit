@@ -41,13 +41,14 @@ function studioTask(c,raw) {
   if(recipe.cut && layers.length===2){
     left=layers[0].inPoint<layers[1].inPoint?layers[0]:layers[1];
     right=left===layers[0]?layers[1]:layers[0];
+    if(name==='Cut Pulse')check(close(left.outPoint,right.inPoint),'Select two clips touching at the cut');
     if(!tracks.fade && close(left.outPoint,right.inPoint)){
       for(key in tracks)if(tracks[key].length%2===0){
         var a=tracks[key],mid=a.length/2;
         a.splice(mid,0,(a[mid-1]+a[mid])/2);
       }
       cut=right.inPoint;
-      check(frames>=2 && close(placedTime(mode,c.time,duration,left.inPoint,right.outPoint)+duration/2,cut),
+      if(name!=='Cut Pulse')check(frames>=2 && close(placedTime(mode,c.time,duration,left.inPoint,right.outPoint)+duration/2,cut),
         'Choose Center on Playhead at the edit, or align the duration midpoint to the cut');
     }
   }
@@ -171,7 +172,7 @@ function studioTask(c,raw) {
       for(var h=0;h<job.effects.length;h++)if(job.effects[h].match===match){job.effects[h].params.push([label,values]);return;}
       job.effects.push({match:match,params:[[label,values]]});
     }
-    var geometry=hit || l.adjustmentLayer,scale=tracks.z || tracks.sx, x=tracks.x,y=tracks.y;
+    var geometry=hit || l.adjustmentLayer || name==='Cut Pulse',scale=tracks.z || tracks.sx, x=tracks.x,y=tracks.y;
     if(scale){
       if(geometry){
         effect('ADBE Geometry2','Uniform Scale',[0]);

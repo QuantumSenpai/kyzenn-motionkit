@@ -84,7 +84,9 @@ try{
     ['studio','Smooth Character Reveal','1','16','0'],['studio','Smooth Character Reveal','1','16','1'],
     ['studio','Smooth Fade In','1','18','0']])
   await page.setViewportSize({width:1000,height:700})
-  const unseen=new Set(Object.keys(studio))
+  const visible=allCatalogItems().filter(item=>item.studioName).map(item=>item.id)
+  assert.ok(visible.length<=32 && visible.includes('Cut Pulse'))
+  const unseen=new Set(visible)
   for(const id of ['transitions','effects','one-framers','text','audio']){
     await folder(id)
     for(const name of await page.locator('.mk-card').evaluateAll(cards=>cards.map(el=>el.dataset.preset))){
@@ -95,7 +97,7 @@ try{
     }
   }
   assert.deepEqual([...unseen],[])
-  assert.equal(await page.evaluate(()=>window.commands.length),4+Object.keys(studio).length)
+  assert.equal(await page.evaluate(()=>window.commands.length),4+visible.length)
   await folder('transitions')
   await card('Whip Pan').click({button:'right'})
   await page.getByLabel('Duration',{exact:true}).fill('19')

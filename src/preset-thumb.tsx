@@ -879,7 +879,7 @@ export function PresetCard({
       data-preset={item.id}
       data-playing={playing ? '1' : '0'}
       aria-label={item.name + (unavailable ? ' (plugin unavailable)' : '')}
-      title={item.name + ' · Click to apply · Right-click to edit'}
+      title={item.name === 'Cut Pulse' ? 'Select two touching clips for automatic cut alignment, or one layer for normal placement' : item.name + ' · Click to apply · Right-click to edit'}
       onPointerEnter={onHover}
       onPointerLeave={onLeave}
       onFocus={onHover}

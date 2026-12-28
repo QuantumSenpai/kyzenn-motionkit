@@ -198,6 +198,7 @@ function transition(name:string,tracks:Tracks,frames=12,curve='Whip'){
   score('Cut Transitions',name,frames,curve,cutTimes,tracks)
   studio[name].cut=true
 }
+transition('Cut Pulse',{z:[0,1,5,11,6,1,0],y:[0,-1,5,-14,7,-2,0],turn:[0,-.1,.3,-1.1,.45,-.12,0],spin:[0,.4,3,15,6,1,0]},14,'Cinematic Smooth')
 transition('Directional Whip',{x:[0,18,-145,-380,205,34,0],z:[0,8,37,70,47,14,0],blur:[0,4,76,166,96,12,0]},12,'Fast End')
 transition('Smooth Pan',{x:[0,-16,-88,-173,131,35,0],z:[0,6,12,23,19,7,0],blur:[0,0,17,33,14,4,0]},22,'Cinematic Smooth')
 transition('Rotation Transition',{turn:[0,-3,17,42,-31,-6,0],z:[0,14,70,112,99,23,0],spin:[0,2,17,48,27,3,0]},16)

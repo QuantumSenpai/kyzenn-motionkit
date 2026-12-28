@@ -13,9 +13,9 @@ try{
   await page.goto(pathToFileURL(process.argv[2] || 'dist/cep-owner/index.html').href)
   const rows=[]
   for(const [folder,names] of Object.entries({
-    transitions:['Velocity Zoom In','Aggressive Zoom','Punch Zoom','Smooth Handheld','Heavy AMV Shake','Directional Whip','Focus Pull Zoom'],
-    text:['Elastic Character Bounce','Word-by-Word Pop','Glitch Reveal','Cinematic Blur'],
-    'one-framers':['Twitch Hit']
+    transitions:['Velocity Zoom In','Smooth Zoom In','Cut Pulse','Smooth Handheld','Soft Impact','Directional Whip','Smooth Pan'],
+    text:['Smooth Fade Up','Word-by-Word Pop','Smooth Character Reveal','Cinematic Blur'],
+    'one-framers':['Signal Tear Hit']
   })){
     await page.locator('[data-folder-id="'+folder+'"]').click()
     for(const name of names){

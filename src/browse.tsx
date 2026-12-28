@@ -47,7 +47,7 @@ export function isPluginAvailable(item: CatalogItem): boolean {
   return inv.filter((e) => e.matchName === item.pluginMatch && e.version).length === 1
 }
 
-export async function runQuickTool(toolId: string, note: (msg: string) => void) {
+export async function runQuickTool(toolId: string, note: (msg: string) => void, pixelMotion = false) {
   if (toolId === 'anchor') {
     if (!native) {
       note('Anchor Point → Center (demo preview)')
@@ -84,6 +84,7 @@ export async function runQuickTool(toolId: string, note: (msg: string) => void) 
     return
   }
   const labels: Record<string, string> = {
+    velocity: 'Velocity ramp', push: 'Velocity + Zoom',
     null: 'Auto Null',
     adjust: 'Adjustment Layer',
     precomp: 'Precompose Move All',
@@ -110,6 +111,8 @@ export async function runQuickTool(toolId: string, note: (msg: string) => void) 
     return
   }
   const opMap: Record<string, { op: string; needsLayer: boolean }> = {
+    velocity: { op: 'velocity|0|' + Number(pixelMotion), needsLayer: true },
+    push: { op: 'velocity|1|' + Number(pixelMotion), needsLayer: true },
     null: { op: 'selection|0', needsLayer: true },
     adjust: { op: native.context.selection.layers ? 'adjust|0' : 'cursor|0', needsLayer: false },
     precomp: { op: 'move|0', needsLayer: true },
@@ -122,7 +125,7 @@ export async function runQuickTool(toolId: string, note: (msg: string) => void) 
     return
   }
   try {
-    const each = s.eachLayer && toolId !== 'decompose'
+    const each = s.eachLayer && ['precomp','null','adjust','camera'].includes(toolId)
     if (each && !native.context.selection.layers) return note('Select layer(s) in After Effects')
     note(await native.service('structure', (each ? 'each|' : '') + spec.op, true))
   } catch (e) {
@@ -415,6 +418,7 @@ export async function applyCatalogItem(
 }
 
 export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => void; status: string }) {
+  const [pixelMotion,setPixelMotion] = useState(false)
   const beats = useBeatMarkers({onMessage})
   const [hoveredId, setHoveredId] = useState<string>('')
   const splitRef = useRef<HTMLDivElement>(null)
@@ -666,6 +670,22 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
         </div>
 
         <section class="mk-grid-pane" aria-label="Preset grid">
+          {s.folderId === 'transitions' && !s.browserSearch && !s.favOnly && !s.replaceMode && (
+            <div class="mk-ramp">
+              <div class="wrap">
+                <small>Full clips · 600% → 40% → 600%</small>
+                <label title="Enables frame blending for the composition and Pixel Motion on these layers. Slower to render.">
+                  <input type="checkbox" checked={pixelMotion} onChange={() => setPixelMotion(!pixelMotion)} /> Pixel Motion
+                </label>
+              </div>
+              {pixelMotion && <small>Also enables comp frame blending.</small>}
+              <small>Retime video and its audio. Keep music on a separate layer.</small>
+              <div class="wrap">
+                <B primary on={() => void runQuickTool('push',onMessage,pixelMotion)} t="Time Remap and 100–143% relative scale on each selected video">Velocity + Zoom</B>
+                <B on={() => void runQuickTool('velocity',onMessage,pixelMotion)} t="Time Remap only on each selected video">Ramp only</B>
+              </div>
+            </div>
+          )}
           {s.replaceMode && (
             <div class="mk-replace-bar">
               <span>Select a preset to replace current animation</span>

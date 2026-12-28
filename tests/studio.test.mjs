@@ -58,8 +58,8 @@ async function engine(){
   return {host,run,box,apply}
 }
 test('catalog tracks have finite previews and complete endpoints',()=>{
-  assert.equal(Object.keys(studio).length,213)
-  assert.equal(new Set(Object.values(studio).map(r=>JSON.stringify(r))).size,213)
+  assert.equal(Object.keys(studio).length,214)
+  assert.equal(new Set(Object.values(studio).map(r=>JSON.stringify(r))).size,214)
   for(const [name,r] of Object.entries(studio)){
     const o=defaults(name)
     for(const a of Object.values(channels(o,name))){
@@ -499,4 +499,45 @@ test('quiet offbeats survive loud neighbors and spacing prefers the stronger tra
   assert.deepEqual(beatSamples(job,75,110,false,false),[0,2000,4320])
   assert.deepEqual(beatSamples(job,75,110,true,false),[0,4320])
   assert.deepEqual(beatSamples(job,75,110,false,true),[0,4320])
+})
+
+test('native velocity ramp preserves slip and last visible sample, eases both sides, refuses repeat',async()=>{
+  for(const fps of [23.976,30,60]){
+    const {run,host,box}=await engine()
+    run(`comp.frameDuration=1/${fps};comp.frameRate=${fps}
+      var FrameBlendingType={PIXEL_MOTION:2}
+      l.canSetTimeRemapEnabled=true;l.source.duration=6;l.inPoint=.5;l.outPoint=2.5
+      var remap=channel(0),old=l.property
+      l.property=n=>n==='ADBE Time Remapping'?remap:old(n)
+      remap.setValueAtTime=function(t,v){
+        const i=this.times.filter(x=>x<t).length
+        this.times.splice(i,0,t);this.values.splice(i,0,v);this.numKeys++
+      }
+      remap.setValueAtTime(-.25,0);remap.setValueAtTime(5.75,6)`)
+    await host.run()
+    await host.service('structure','velocity|1|1')
+    const times=[.5,.5+(2-1/fps)/2,2.5-1/fps]
+    assert.equal(box.remap.numKeys,3)
+    assert.ok(times.every((t,i)=>Math.abs(t-box.remap.times[i])<1e-9))
+    assert.deepEqual(Array.from(box.remap.values),Array.from(box.remap.times,t=>t+.25))
+    assert.deepEqual(Array.from(box.remap.ease,e=>e[1][0].speed),[6,.4,6])
+    assert.equal(box.l.frameBlendingType,2)
+    assert.equal(box.comp.frameBlending,true)
+    assert.equal(box.l.outPoint,2.5)
+    assert.ok(Math.abs(box.l.g.items['ADBE Scale'].values[1][0]-1000/7)<.001)
+    await assert.rejects(host.service('structure','velocity|1|1'),/remapping/)
+    assert.deepEqual([...box.groups],['begin','end'])
+  }
+})
+test('Cut Pulse splits at the touching edit and leaves clip Scale available for velocity',async()=>{
+  const {run,host,box,apply}=await engine()
+  run('var b=layer(2);b.inPoint=l.outPoint=1.5;comp.selectedLayers=[b,l];comp.time=.25')
+  await host.run()
+  await apply('Cut Pulse')
+  const amounts=box.effects.filter(e=>e.matchName==='ADBE Radial Blur').map(e=>e.items.Amount)
+  assert.equal(amounts.length,2)
+  assert.equal(amounts[0].times.at(-1),1.5)
+  assert.equal(amounts[1].times[0],1.5)
+  assert.equal(amounts[1].values[0],15)
+  assert.equal(box.l.g.items['ADBE Scale'],undefined)
 })

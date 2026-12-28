@@ -621,6 +621,8 @@ label.num,
   height: clamp(190px, 34vh, 360px);
   touch-action: none;
 }
+.graph { cursor: crosshair; user-select: none; }
+.graph:active, .graph:active .handle { cursor: grabbing; }
 .handle {
   cursor: grab;
 }
@@ -1328,6 +1330,43 @@ body,
   user-select: none;
 }
 
+.mk-intro { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .mk-intro {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: #f4faff;
+    font-size: 22px;
+    letter-spacing: -.8px;
+    background: #101319;
+    animation: mk-open .92s both;
+  }
+  .mk-intro svg { width: 54px; height: 40px; }
+  .mk-intro path { animation: mk-strike .46s both; }
+  .mk-intro path:nth-child(2) { animation-delay: .08s; }
+  .mk-intro path:nth-child(3) { animation-delay: .16s; }
+  @keyframes mk-strike {
+    from { opacity: 0; transform: translate(-4px,10px); }
+    45% { opacity: 1; fill: #f1ffff; filter: drop-shadow(0 0 3px #6cdeff); }
+    to { fill: #659fff; transform: translate(0); }
+  }
+  @keyframes mk-open {
+    0%, 68% { opacity: 1; }
+    100% { opacity: 0; visibility: hidden; }
+  }
+}
+.mk-ramp { display: grid; gap: 6px; padding-bottom: 10px; }
+.mk-ramp small { color: var(--sub); }
+.mk-ramp label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.mk-ramp input { margin: 0; }
+.mk-ramp button.primary { background: #245eb8; }
+.mk-ramp button.primary:hover:not(:disabled) { background: #2b68c4; }
 .mk-brand img { width: 24px; height: 18px; object-fit: contain; }
 .mk-pinned-graph {
   flex: none;

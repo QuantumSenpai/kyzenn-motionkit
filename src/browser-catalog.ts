@@ -178,144 +178,26 @@ for (const s of shapeDefs) {
   })
 }
 
-const family = (group:string) => Object.keys(studio).filter(n=>studio[n].group===group)
-const zooms = Object.keys(studio).filter((n) => studio[n].group === 'Smooth Zooms')
-const amvs = Object.keys(studio).filter((n) => studio[n].group === 'AMV Transitions')
-const sapphire = Object.keys(studio).filter((n) => studio[n].group === 'Plugins' && n.startsWith('S_'))
-
+// Saved settings and favorites still resolve older IDs through getCatalogItem.
 export const folderTree: FolderNode[] = [
-  { id: 'favorites', label: 'Favorites', icon: 'star' },
-  { id: 'recent', label: 'Recently Used', icon: 'recent' },
-  {
-    id: 'transitions',
-    label: 'Transitions',
-    icon: 'transitions',
-    children: [
-      ...['Cinematic Zooms','Velocity Zooms','Impact Zooms','Rotational Zooms','Camera Shakes','Cut Transitions'].map(label=>({
-        id:'transitions/'+label.split(' ')[0].toLowerCase()+'-motion',label,icon:'folder' as const,items:family(label)
-      })),
-      { id: 'transitions/zoom', label: 'Smooth Zoom', icon: 'folder', items: zooms },
-      {
-        id: 'transitions/camera',
-        label: 'Camera',
-        icon: 'folder',
-        items: ['Whip Pan', 'Spin Zoom', 'Optics Compensation', 'Lens Distortion', 'Smooth Twixtor-style Motion Accent'],
-      },
-      { id: 'transitions/shake', label: 'Shake', icon: 'folder', items: ['Impact Shake', 'Directional Shake', 'Chromatic Shake', 'S_Shake'] },
-      {
-        id: 'transitions/blurmocurves',
-        label: 'BlurMoCurves',
-        icon: 'folder',
-        items: ['S_BlurMoCurves', 'Zoom with Motion Blur', 'Directional Blur', 'Rotational Blur'],
-      },
-      { id: 'transitions/directional', label: 'Directional', icon: 'folder', items: ['Whip Pan', 'Directional Shake', 'Directional Blur', 'Squeeze', 'Stretch'] },
-      { id: 'transitions/rotation', label: 'Rotation', icon: 'folder', items: ['Rotation Zoom', 'Spin Zoom', 'Rotational Blur', 'Swirl'] },
-      { id: 'transitions/warp', label: 'Warp', icon: 'folder', items: ['Warp', 'Swirl', 'Squeeze', 'Stretch', 'Turbulent Hit', 'Displacement Impact'] },
-      { id: 'transitions/glitch', label: 'Glitch', icon: 'folder', items: ['Digital Glitch', 'Flicker', 'S_Flicker'] },
-      { id: 'transitions/flash', label: 'Flash', icon: 'folder', items: ['White Flash', 'Dark Flash', 'Glow Burst'] },
-      { id: 'transitions/rgb', label: 'RGB', icon: 'folder', items: ['RGB Impact', 'Chromatic Shake', 'S_DistortRGB', 'S_WarpChroma'] },
-      { id: 'transitions/light', label: 'Light Effects', icon: 'folder', items: ['Glow Burst', 'S_Glow', 'S_Rays', 'Deep Glow'] },
-      { id: 'transitions/amv', label: 'AMV Transitions', icon: 'folder', items: amvs },
-    ],
-  },
-  {
-    id: 'effects',
-    label: 'Effects',
-    icon: 'effects',
-    children: [
-      { id: 'effects/sapphire', label: 'Sapphire', icon: 'folder', items: sapphire },
-      { id: 'effects/bcc', label: 'Continuum', icon: 'folder', items: ['BCC+ Directional Blur','BCC+ Glow'] },
-      { id: 'effects/deep-glow', label: 'Deep Glow', icon: 'folder', items: ['Deep Glow'] },
-      {
-        id: 'effects/native-ae',
-        label: 'Native AE',
-        icon: 'folder',
-        items: [
-          'Lens Distortion',
-          'Optics Compensation',
-          'Rotational Blur',
-          'Directional Blur',
-          'Glow Burst',
-          'Warp',
-          'Swirl',
-          'Turbulent Hit',
-          'Displacement Impact',
-          'Flicker',
-          'Digital Glitch',
-        ],
-      },
-      {
-        id: 'effects/distortion',
-        label: 'Distortion',
-        icon: 'folder',
-        items: ['Warp', 'Swirl', 'Squeeze', 'Stretch', 'Lens Distortion', 'Optics Compensation', 'Turbulent Hit', 'Displacement Impact'],
-      },
-      { id: 'effects/blur', label: 'Blur', icon: 'folder', items: ['Directional Blur', 'Rotational Blur', 'Zoom with Motion Blur', 'S_Blur', 'S_BlurMoCurves'] },
-      { id: 'effects/glow', label: 'Glow', icon: 'folder', items: ['Glow Burst', 'S_Glow', 'Deep Glow', 'S_Rays'] },
-      { id: 'effects/color', label: 'Color', icon: 'folder', items: ['White Flash', 'Dark Flash', 'Flicker', 'RGB Impact', 'Chromatic Shake'] },
-      { id: 'effects/impact', label: 'Impact', icon: 'folder', items: ['Impact Shake', 'Punch Zoom', 'Turbulent Hit', 'Displacement Impact', 'RGB Impact'] },
-    ],
-  },
-  {
-    id: 'text',
-    label: 'Text Animations',
-    icon: 'text',
-    children: [
-      ...['Smooth','Action','Kinetic','Film','Caption'].map(group=>({
-        id:'text/'+group.toLowerCase()+'-motion',label:group==='Caption'?'Short Form':group+' Type',icon:'folder' as const,items:family(group+' Typography')
-      })),
-      { id: 'text/smooth', label: 'Smooth', icon: 'folder', items: ['Smooth Character Reveal', 'Blur and Tracking Reveal', 'Smooth Scale Entrance', 'Cinematic Fade'] },
-      { id: 'text/kinetic', label: 'Kinetic', icon: 'folder', items: ['Elastic Character Bounce', 'Directional Word Slide', 'Fast Kinetic Reveal', 'Character Rotation'] },
-      { id: 'text/amv', label: 'AMV', icon: 'folder', items: ['Glitch Typography', 'Distorted Text', 'Shake Typography', 'Text Stretch', 'Text Squeeze', 'Flash Typography'] },
-      { id: 'text/cinematic', label: 'Cinematic', icon: 'folder', items: ['Progressive Blur', 'Spaced Letter Reveal', 'Cinematic Fade', 'Vertical Mask Reveal'] },
-      { id: 'text/character', label: 'Character', icon: 'folder', items: ['Smooth Character Reveal', 'Elastic Character Bounce', 'Character Rotation', 'Spaced Letter Reveal'] },
-      { id: 'text/word', label: 'Word', icon: 'folder', items: ['Word-by-Word Pop', 'Directional Word Slide', 'Beat-Synced Word Reveal', 'Smooth Tracking Exit'] },
-      { id: 'text/tracking', label: 'Tracking', icon: 'folder', items: ['Blur and Tracking Reveal', 'Spaced Letter Reveal', 'Fast Kinetic Reveal', 'Smooth Tracking Exit'] },
-      { id: 'text/glitch', label: 'Glitch', icon: 'folder', items: ['Glitch Typography', 'Distorted Text', 'Shake Typography'] },
-      { id: 'text/captions', label: 'Captions', icon: 'folder', items: ['Beat-Synced Word Reveal', 'Smooth Tracking Exit', 'cmd:Subtitle Styling'] },
-    ],
-  },
-  {
-    id: 'one-framers',
-    label: 'One Framers',
-    icon: 'flash',
-    children: [
-      { id:'one-framers/hits',label:'AMV Hits',icon:'folder',items:family('One Framers').filter(n=>n.endsWith('Hit') || n==='Hard Glitch'||n==='Radial Blur Impact') },
-      { id: 'one-framers/flash', label: 'Flash', icon: 'folder', items: ['Exposure Blast', 'White Impact', 'Black Impact', 'Invert'] },
-      { id: 'one-framers/glitch', label: 'Glitch', icon: 'folder', items: ['Glitch', 'Digital Corruption', 'Wave Glitch', 'Scanline Hit'] },
-      { id: 'one-framers/blur', label: 'Blur', icon: 'folder', items: ['Motion Blur Hit', 'Directional Blur Hit'] },
-      { id: 'one-framers/rgb', label: 'RGB', icon: 'folder', items: ['RGB Split', 'Channel Shift', 'Chromatic Aberration'] },
-      { id: 'one-framers/distortion', label: 'Distortion', icon: 'folder', items: ['Displacement', 'Pixel Stretch', 'Posterize'] },
-      { id: 'one-framers/impact', label: 'Impact', icon: 'folder', items: ['Zoom Hit', 'Sharpen Impact', 'Contrast Hit'] },
-      { id: 'one-framers/glow', label: 'Glow', icon: 'folder', items: ['Glow Impact'] },
-    ],
-  },
-  {
-    id: 'audio',
-    label: 'Audio',
-    icon: 'audio',
-    children: [
-      { id: 'audio/beats', label: 'Beat Markers', icon: 'folder', items: ['beat:detect', 'beat:previous', 'beat:next', 'beat:clear'] },
-      { id: 'audio/fades', label: 'Fades', icon: 'folder', items: ['Smooth Fade In', 'Smooth Fade Out', 'Fade In and Out', 'Fast Fade', 'Cinematic Fade (Audio)'] },
-      { id: 'audio/reverb', label: 'Reverb', icon: 'folder', items: ['Reverb In', 'Reverb Out', 'Reverb Tail'] },
-      { id: 'audio/filters', label: 'Filters', icon: 'folder', items: ['Low Pass In', 'Low Pass Out', 'High Pass In', 'High Pass Out', 'Muffled Audio', 'Underwater Audio'] },
-      { id: 'audio/fx', label: 'Audio Effects', icon: 'folder', items: ['Audio Duck', 'Mute Hit', 'Bass Impact Accent'] },
-    ],
-  },
-  {
-    id: 'motion-graphics',
-    label: 'Motion Graphics',
-    icon: 'shapes',
-    children: [
-      { id: 'motion-graphics/circles', label: 'Circles', icon: 'folder', items: ['shape:Ring Pulse', 'shape:Orbit Ring', 'shape:Radial Burst','shape:Eclipse','shape:Focus Reticle'] },
-      { id: 'motion-graphics/arrows', label: 'Arrows', icon: 'folder', items: ['shape:Pointer Arrow', 'shape:Swipe Arrow', 'shape:Curved Arrow','shape:Ascent','shape:Return Arrow'] },
-      { id: 'motion-graphics/lines', label: 'Lines', icon: 'folder', items: ['shape:Trim Underline', 'shape:Speed Slash', 'shape:Corner Bracket','shape:Jet Trail','shape:Pulse Line'] },
-      { id: 'motion-graphics/shapes', label: 'Shapes', icon: 'folder', items: ['shape:Rectangle', 'shape:Pop Frame', 'shape:Diamond Accent'] },
-      { id: 'motion-graphics/highlights', label: 'Highlights', icon: 'folder', items: ['shape:Marker Sweep', 'shape:Focus Box'] },
-      { id: 'motion-graphics/callouts', label: 'Callouts', icon: 'folder', items: ['shape:Callout Box', 'shape:Comment Bubble', 'shape:Lower Third'] },
-    ],
-  },
-  { id: 'my-presets', label: 'My Presets', icon: 'presets' },
+  { id:'favorites', label:'Favorites', icon:'star' },
+  { id:'recent', label:'Recently Used', icon:'recent' },
+  { id:'transitions', label:'Motion', icon:'transitions', children:[
+    { id:'transitions/zoom', label:'Zoom', icon:'folder', items:['Smooth Zoom In','Smooth Zoom Out','Velocity Zoom In','Cinematic Push'] },
+    { id:'transitions/cuts', label:'Cuts', icon:'folder', items:['Cut Pulse','Smooth Pan','Whip Pan','Directional Whip','Cinematic Dissolve'] },
+    { id:'transitions/shake', label:'Shake', icon:'folder', items:['Smooth Handheld','Soft Impact','Micro Shake'] },
+  ]},
+  { id:'effects', label:'Effects', icon:'effects', items:['Directional Blur','Radial Blur Transition','Glow Burst','Exposure Burst'] },
+  { id:'text', label:'Text', icon:'text', items:['Smooth Character Reveal','Smooth Fade Up','Word-by-Word Pop','Cinematic Blur','cmd:Subtitle Styling'] },
+  { id:'one-framers', label:'One Framers', icon:'flash', items:['White Impact','Black Impact','Glitch','Ultraviolet Hit','Ice Negative Hit','Signal Tear Hit'] },
+  { id:'audio', label:'Audio', icon:'audio', children:[
+    { id:'audio/beats', label:'Beat Markers', icon:'folder', items:beatItems.map(([id])=>id) },
+    { id:'audio/fades', label:'Fades', icon:'folder', items:['Smooth Fade In','Smooth Fade Out'] },
+  ]},
+  { id:'motion-graphics', label:'Motion Graphics', icon:'shapes', items:[
+    'shape:Eclipse','shape:Focus Reticle','shape:Pointer Arrow','shape:Curved Arrow','shape:Jet Trail','shape:Pulse Line',
+  ]},
+  { id:'my-presets', label:'My Presets', icon:'presets' },
 ]
 
 export function getCatalogItem(id: string): CatalogItem | undefined {
@@ -323,7 +205,7 @@ export function getCatalogItem(id: string): CatalogItem | undefined {
 }
 
 export function allCatalogItems(): CatalogItem[] {
-  return Array.from(byId.values())
+  return folderTree.flatMap(node => collectIds(node).map(id => byId.get(id)!))
 }
 
 function collectIds(node: FolderNode): string[] {

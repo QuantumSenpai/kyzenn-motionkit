@@ -35,9 +35,9 @@ export const initial = () => ({
   reduce: false,
   welcome:true, graphOnly:false, pinGraph:false, theme:'Adobe Charcoal', accent:'#4285f4', background:'#1d1d1d', surface:'#232323',
   contrast:false, compact:false, previews:true, speed:1, placement:'Playhead Start',
-  thumbSize:168, sidebarWidth:204,
+  thumbSize:144, sidebarWidth:204,
   openFolders:['transitions','effects','text','one-framers','audio','motion-graphics'] as string[],
-  favPresets:['Smooth Zoom In','Whip Pan','Impact Shake','Smooth Character Reveal','Glitch'] as string[],
+  favPresets:['Smooth Zoom In','Whip Pan','Soft Impact','Smooth Character Reveal','Glitch'] as string[],
   recentStudio:[] as string[],
   studioOptions:{} as Record<string,Options>,
   defaultDuration:0, durationOverride:true, defaultStrength:100,
@@ -94,6 +94,7 @@ function read() {
       if(!p||!Array.isArray(p.workspaces)||!p.workspaces.every((w:{groups: {name:string;items:string[]}[]})=>
         w&&Array.isArray(w.groups)&&w.groups.length>0&&w.groups.every(g=>g&&typeof g.name==='string'&&Array.isArray(g.items)&&g.items.every(known))))throw Error('Invalid groups')
       for(const k of ['pins','folders','recentPresets','recent','recentTreatments','openFolders','favPresets','recentStudio'])if(p[k]!==undefined&&!names(p[k]))throw Error('Invalid names')
+      if(p.thumbSize===168)delete p.thumbSize
       if(p.thumbSize!==undefined&&(!Number.isFinite(p.thumbSize)||p.thumbSize<100||p.thumbSize>320))delete p.thumbSize
       if(p.sidebarWidth!==undefined&&(!Number.isFinite(p.sidebarWidth)||p.sidebarWidth<120||p.sidebarWidth>360))delete p.sidebarWidth
       if(p.studioOptions && (typeof p.studioOptions!=='object' || Array.isArray(p.studioOptions) || Object.keys(p.studioOptions).some(k=>!validOptions(k.replace(/\/out$/, ''),p.studioOptions[k]) && !legacyOptions(k.replace(/\/out$/, ''),p.studioOptions[k]))))throw Error('Invalid studio preset')
