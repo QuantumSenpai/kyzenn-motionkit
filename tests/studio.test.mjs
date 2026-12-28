@@ -25,7 +25,7 @@ async function engine(){
     }
     function group(){
       const items={}
-      return {items,canAddProperty(){return true},property(n){return items[n]??=channel(n==='Color'?[0,0,0,1]:/ADBE Scale|Levels|Point|Position|Shift|Text Blur|Text Scale/.test(n)?[100,100]:0,n)},
+      return {items,canAddProperty(){return true},property(n){return items[n]??=channel((n==='Color'||/^Map (Black|White) To$/.test(n))?[0,0,0,1]:/ADBE Scale|Levels|Point|Position|Shift|Text Blur|Text Scale/.test(n)?[100,100]:0,n)},
         addProperty(n){
           const node=group();node.matchName=n
           if(n==='BCC_GLOW')Object.assign(node.property('Mix with Original'),{hasMin:true,minValue:0,hasMax:true,maxValue:100})
@@ -58,8 +58,8 @@ async function engine(){
   return {host,run,box,apply}
 }
 test('catalog tracks have finite previews and complete endpoints',()=>{
-  assert.equal(Object.keys(studio).length,209)
-  assert.equal(new Set(Object.values(studio).map(r=>JSON.stringify(r))).size,209)
+  assert.equal(Object.keys(studio).length,213)
+  assert.equal(new Set(Object.values(studio).map(r=>JSON.stringify(r))).size,213)
   for(const [name,r] of Object.entries(studio)){
     const o=defaults(name)
     for(const a of Object.values(channels(o,name))){
@@ -236,6 +236,8 @@ test('camera, native shape trim paths, remove animation and non-empty folder tre
   assert.ok(box.boxCam)
   assert.match(await host.service('structure','shape|14|circle'),/MK · circle/)
   assert.ok(box.boxShape)
+  for(const kind of ['eclipse','scope','ascent','returnArrow','streak','pulse'])
+    assert.match(await host.service('structure','shape|16|'+kind),new RegExp(kind))
   assert.match(await host.service('structure','remove|0'),/Removed 1/)
   assert.equal(box.removedFx,true)
 })
@@ -470,4 +472,31 @@ test('word ranges are disjoint and each rebound key receives both temporal handl
     assert.equal(scale.ease[1][0].length,2)
     assert.ok(scale.ease[1][1][0].speed<0)
   }
+})
+
+test('individual tools validate before Undo and use separate layer spans',async()=>{
+  for(const op of ['selection','adjust','camera']){
+    const {host,run,box}=await engine()
+    run(`var b=layer(2),created=[];l.inPoint=0;b.inPoint=1;b.outPoint=2;comp.selectedLayers=[l,b];
+      comp.layers.addCamera=comp.layers.addNull=comp.layers.addSolid=function(){
+        var a=layer(90+created.length);created.push(a);return a
+      }`)
+    await host.run()
+    await host.service('structure','each|'+op+'|0')
+    assert.deepEqual(Array.from(box.created,a=>[a.inPoint,a.outPoint]),[[1,2],[0,3]])
+    if(op==='selection')assert.notEqual(box.l.parent,box.b.parent)
+    assert.deepEqual([...box.groups],['begin','end'])
+  }
+  const {host,run,box}=await engine()
+  run('l.locked=true;comp.selectedLayers=[l,layer(2)]')
+  await host.run()
+  await assert.rejects(host.service('structure','each|adjust|0'))
+  assert.equal(box.groups.length,0)
+})
+test('quiet offbeats survive loud neighbors and spacing prefers the stronger transient',()=>{
+  const job={task:'Music',state:'Completed',result:{mode:'onsets',rate:'16000',samples:'16000',
+    hits:'[[0,9000,0],[2000,0,500],[4000,600,0],[4320,9900,0],[8000,0,240]]'}}
+  assert.deepEqual(beatSamples(job,75,110,false,false),[0,2000,4320])
+  assert.deepEqual(beatSamples(job,75,110,true,false),[0,4320])
+  assert.deepEqual(beatSamples(job,75,110,false,true),[0,4320])
 })

@@ -59,11 +59,13 @@
       <div id="reviewSummary" role="status"></div>
       <div id="beatControls">
         <label>Onset threshold <sp-textfield id="threshold" value="300"></sp-textfield></label>
-        <label>Spacing (ms) <sp-textfield id="spacing" value="150"></sp-textfield></label>
+        <label>Spacing (ms) <sp-textfield id="spacing" value="110"></sp-textfield></label>
         <label>Grid BPM override <sp-textfield id="bpm" placeholder="Automatic"></sp-textfield></label>
         <label>Phase (ms) <sp-textfield id="phase" value="0"></sp-textfield></label>
         <label>Subdivision <sp-textfield id="subdivision" value="1"></sp-textfield></label>
         <sp-checkbox id="bass" checked>Bass</sp-checkbox><sp-checkbox id="treble" checked>Treble</sp-checkbox>
+        <p>Align the start of the full stem to sequence time zero. Match review fps to the sequence.</p>
+        <sp-button id="applyBeats">Add markers from sequence start</sp-button>
       </div><div id="candidate"></div><div id="reviewActions"></div>
       <label>Timed words JSON <sp-textfield multiline id="wordsInput" placeholder='[{"text":"आज","startMs":0,"endMs":400}]'></sp-textfield></label>
       <sp-button id="loadWords">Load timed words</sp-button>

@@ -27,7 +27,7 @@ function Families({seconds,choose}:{seconds:number;choose:(curve:Curve)=>void}){
     </>:<small>No matching curve families</small>}
   </div></details>
 }
-export function CurveEditor() {
+export function CurveEditor({ compact = false }: { compact?: boolean }) {
   const p = params('Curve editor'),
     c = keys.map((k) => +p[k]) as Curve
   const mode = String(p.ease),
@@ -74,6 +74,95 @@ export function CurveEditor() {
   const peak = Math.max(1,...speeds),low = Math.min(0,...speeds)
   const speedY = (v:number)=>6+80*(peak-v)/(peak-low)
   const reversed = p.reverse === 'On'
+  const graph = (t: number, pos: number) => (
+    <svg
+      class="graph"
+      viewBox="0 0 300 200"
+      preserveAspectRatio="none"
+      onPointerMove={(e) => {
+        const i = drag.current
+        if (i < 0) return
+        const r = e.currentTarget.getBoundingClientRect()
+        point(
+          i,
+          (((e.clientX - r.x) / r.width) * 300 - 20) / 260,
+          0.5 + (100 - ((e.clientY - r.y) / r.height) * 200) / scale,
+        )
+      }}
+      onLostPointerCapture={finish}
+      onPointerUp={finish} onPointerCancel={finish}
+    >
+      <g stroke="#343434">
+        {Array.from({ length: 11 }, (_, i) => (
+          <path d={'M' + (20 + i * 26) + ' 0v200 M20 ' + i * 20 + 'h260'} />
+        ))}
+      </g>
+      <path d={'M20 ' + y(0) + ' L280 ' + y(1)} stroke="#555" stroke-dasharray="4 4" />
+      <path
+        d={path}
+        stroke="var(--accent)"
+        fill="none"
+        stroke-width="2.4"
+        vector-effect="non-scaling-stroke"
+      />
+      {[0, 2].map((i) => (
+        <g>
+          <circle cx={i ? 280 : 20} cy={y(i ? 1 : 0)} r="4" fill="white" />
+          {!procedural && (
+            <>
+              <path
+                d={
+                  'M' +
+                  (i ? 280 : 20) +
+                  ' ' +
+                  y(i ? 1 : 0) +
+                  'L' +
+                  (20 + 260 * c[i]) +
+                  ' ' +
+                  y(c[i + 1])
+                }
+                stroke="#99b6ea"
+                stroke-width="1.5"
+              />
+              <circle
+                class="handle"
+                tabindex={0}
+                role="slider"
+                aria-label={i ? 'End handle' : 'Start handle'}
+                aria-valuenow={c[i]}
+                aria-valuetext={c.slice(i, i + 2).join(', ')}
+                aria-valuemax={1}
+                cx={20 + 260 * c[i]}
+                cy={y(c[i + 1])}
+                r="8"
+                fill="#191919"
+                stroke="var(--info)"
+                stroke-width="3"
+                onPointerDown={(e) => {
+                  e.currentTarget.focus()
+                  drag.current = i
+                  e.currentTarget.ownerSVGElement!.setPointerCapture(e.pointerId)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key.startsWith('Arrow')) {
+                    e.preventDefault()
+                    const d = e.shiftKey ? 0.1 : 0.01
+                    point(
+                      i,
+                      c[i] + (e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0),
+                      c[i + 1] + (e.key === 'ArrowUp' ? d : e.key === 'ArrowDown' ? -d : 0),
+                    )
+                  }
+                }}
+              />
+            </>
+          )}
+        </g>
+      ))}
+      <circle cx={20 + t * 260} cy={y(pos)} r="5" fill="var(--accent)" />
+    </svg>
+  )
+  if (compact) return graph(0, at(0))
   return (
     <div class="split">
       <div class="pad stack">
@@ -105,92 +194,7 @@ export function CurveEditor() {
               pos = at(t)
             return (
               <>
-                <svg
-                  class="graph"
-                  viewBox="0 0 300 200"
-                  preserveAspectRatio="none"
-                  onPointerMove={(e) => {
-                    const i = drag.current
-                    if (i < 0) return
-                    const r = e.currentTarget.getBoundingClientRect()
-                    point(
-                      i,
-                      (((e.clientX - r.x) / r.width) * 300 - 20) / 260,
-                      0.5 + (100 - ((e.clientY - r.y) / r.height) * 200) / scale,
-                    )
-                  }}
-                  onLostPointerCapture={finish}
-                  onPointerUp={finish} onPointerCancel={finish}
-                >
-                  <g stroke="#343434">
-                    {Array.from({ length: 11 }, (_, i) => (
-                      <path d={'M' + (20 + i * 26) + ' 0v200 M20 ' + i * 20 + 'h260'} />
-                    ))}
-                  </g>
-                  <path d={'M20 ' + y(0) + ' L280 ' + y(1)} stroke="#555" stroke-dasharray="4 4" />
-                  <path
-                    d={path}
-                    stroke="var(--accent)"
-                    fill="none"
-                    stroke-width="2.4"
-                    vector-effect="non-scaling-stroke"
-                  />
-                  {[0, 2].map((i) => (
-                    <g>
-                      <circle cx={i ? 280 : 20} cy={y(i ? 1 : 0)} r="4" fill="white" />
-                      {!procedural && (
-                        <>
-                          <path
-                            d={
-                              'M' +
-                              (i ? 280 : 20) +
-                              ' ' +
-                              y(i ? 1 : 0) +
-                              'L' +
-                              (20 + 260 * c[i]) +
-                              ' ' +
-                              y(c[i + 1])
-                            }
-                            stroke="#99b6ea"
-                            stroke-width="1.5"
-                          />
-                          <circle
-                            class="handle"
-                            tabindex={0}
-                            role="slider"
-                            aria-label={i ? 'End handle' : 'Start handle'}
-                            aria-valuenow={c[i]}
-                            aria-valuetext={c.slice(i, i + 2).join(', ')}
-                            aria-valuemax={1}
-                            cx={20 + 260 * c[i]}
-                            cy={y(c[i + 1])}
-                            r="8"
-                            fill="#191919"
-                            stroke="var(--info)"
-                            stroke-width="3"
-                            onPointerDown={(e) => {
-                              e.currentTarget.focus()
-                              drag.current = i
-                              e.currentTarget.ownerSVGElement!.setPointerCapture(e.pointerId)
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key.startsWith('Arrow')) {
-                                e.preventDefault()
-                                const d = e.shiftKey ? 0.1 : 0.01
-                                point(
-                                  i,
-                                  c[i] + (e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0),
-                                  c[i + 1] + (e.key === 'ArrowUp' ? d : e.key === 'ArrowDown' ? -d : 0),
-                                )
-                              }
-                            }}
-                          />
-                        </>
-                      )}
-                    </g>
-                  ))}
-                  <circle cx={20 + t * 260} cy={y(pos)} r="5" fill="var(--accent)" />
-                </svg>
+                {graph(t, pos)}
                 <div class="rail">
                   <i style={{ left: clamp(pos / 3 + 1 / 3) * 100 + '%' }} />
                 </div>

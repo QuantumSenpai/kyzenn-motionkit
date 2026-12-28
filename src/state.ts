@@ -33,7 +33,7 @@ export const initial = () => ({
   profile: profiles[0],
   performance: 'Balanced',
   reduce: false,
-  welcome:true, theme:'Adobe Charcoal', accent:'#4285f4', background:'#1d1d1d', surface:'#232323',
+  welcome:true, graphOnly:false, pinGraph:false, theme:'Adobe Charcoal', accent:'#4285f4', background:'#1d1d1d', surface:'#232323',
   contrast:false, compact:false, previews:true, speed:1, placement:'Playhead Start',
   thumbSize:168, sidebarWidth:204,
   openFolders:['transitions','effects','text','one-framers','audio','motion-graphics'] as string[],
@@ -138,8 +138,8 @@ export const native =
 export const host = () => native ?? mock(prefs.host)
 export const assets = native ? [] : eventAssets()
 export const state = {
-  tab: 'Browse', collection:'Smooth Zooms', activeRecipe:'Smooth Zoom In',editExit:false,
-  folderId: 'transitions', browserSearch: '', favOnly: false, sidebarOpen: false, toolsOpen: false,
+  tab: prefs.graphOnly ? 'Graph' : 'Browse', collection:'Smooth Zooms', activeRecipe:'Smooth Zoom In',editExit:false,
+  folderId: 'transitions', browserSearch: '', favOnly: false, sidebarOpen: false, toolsOpen: !prefs.graphOnly && innerHeight >= 440, eachLayer: false,
   replaceMode: false,
   message: '',
   modal: '',
@@ -296,6 +296,7 @@ export function load(p: PresetRecipe) {
 function syncAssets() {
   if (!native) return
   const photos = native.context.photos || []
+  if (photos.length === state.assets.length && photos.every((p,i) => p.id === state.assets[i].id && p.name === state.assets[i].name)) return
   const old = state.assets
   state.assets = photos.map(
     (a, i) =>
@@ -314,17 +315,15 @@ function syncAssets() {
   state.chosen = state.assets.slice(0, 1).map((a) => a.id)
 }
 
-const recoveryStates = new Set(['Error', 'Unsupported version', 'Host unavailable', 'Disconnected', 'Initialising'])
+const recoveryStates = new Set(['Unsupported version', 'Host unavailable', 'Disconnected', 'Initialising'])
 
 export async function syncContext(forAction = false): Promise<boolean> {
   if (!native) return false
   if (!forAction && (native.busy || recoveryStates.has(native.state))) return false
   if (forAction && ['Unsupported version', 'Host unavailable'].includes(native.state)) return false
-  const ok = await native.sync(forAction ? 120 : 300)
-  if (ok) {
-    syncAssets()
-    draw()
-  }
+  const ok = await native.sync(forAction ? 0 : 250)
+  if (ok) syncAssets()
+  draw()
   return ok
 }
 

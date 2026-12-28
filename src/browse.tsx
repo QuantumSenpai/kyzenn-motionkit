@@ -34,7 +34,7 @@ import { beatSamples } from './rhythm.ts'
 function ownerGate(requireComp = true) {
   if (!native) return ''
   if (!ownerCandidate) return 'Apply requires the AE owner candidate build'
-  if (native.busy) return 'Working…'
+  if (native.writing) return 'Working…'
   if (native.state === 'Unsupported version' || native.state === 'Host unavailable') return native.message || native.state
   if (requireComp && (!native.context.token || !native.context.comp)) return native.message || 'Open a composition in After Effects'
   return ''
@@ -122,7 +122,9 @@ export async function runQuickTool(toolId: string, note: (msg: string) => void) 
     return
   }
   try {
-    note(await native.service('structure', spec.op, true))
+    const each = s.eachLayer && toolId !== 'decompose'
+    if (each && !native.context.selection.layers) return note('Select layer(s) in After Effects')
+    note(await native.service('structure', (each ? 'each|' : '') + spec.op, true))
   } catch (e) {
     note(e instanceof Error ? e.message : String(e))
   }
@@ -141,6 +143,11 @@ const quickToolDefs: Array<{ id: string; label: string; short: string; icon: str
 export function QuickToolsBar({ compact = false, onMessage }: { compact?: boolean; onMessage: (msg: string) => void }) {
   return (
     <div class={'mk-qtools' + (compact ? ' is-compact' : '')} role="toolbar" aria-label="Quick Tools">
+      <button type="button" class="mk-qtool-btn mk-each" aria-pressed={s.eachLayer}
+        title="Create a separate Precomp, Null, Adjustment or Camera for each selected layer"
+        onClick={() => { s.eachLayer = !s.eachLayer; draw() }}>
+        {s.eachLayer ? 'Each layer' : 'Grouped'}
+      </button>
       {quickToolDefs.map((t) => (
         <button
           type="button"
@@ -195,8 +202,8 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
   const [cfg, setCfg] = useState({
     scope: 'Layer',
     area: 'Entire layer',
-    sensitivity: 60,
-    spacing: 200,
+    sensitivity: 75,
+    spacing: 110,
     mode: 'All detected beats',
     bass: false,
     offset: 0,
@@ -213,7 +220,7 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
       onMessage(`Beat markers (${op}) · ready in After Effects with companion`)
       return
     }
-    if (busy || native.busy) return
+    if (busy || native.writing) return
     let packet = op + '|' + cfg.scope
     try {
       if (ownerGate(false)) throw Error(ownerGate(false))
@@ -283,8 +290,8 @@ function useBeatMarkers({ onMessage }: { onMessage: (msg: string) => void }) {
           <Select label="Markers" items={['Layer', 'Composition']} value={cfg.scope} on={(scope) => setCfg({ ...cfg, scope })} />
           <Select label="Analyze" items={['Entire layer', 'Work area']} value={cfg.area} on={(area) => setCfg({ ...cfg, area })} />
           <Select label="Peaks" items={['All detected beats', 'Strong beats only']} value={cfg.mode} on={(mode) => setCfg({ ...cfg, mode })} />
-          <NumberBox f={num('Sensitivity', 60, 0, 100, 1)} value={cfg.sensitivity} on={(sensitivity) => setCfg({ ...cfg, sensitivity })} />
-          <NumberBox f={num('Spacing (ms)', 200, 50, 2000, 10)} value={cfg.spacing} on={(spacing) => setCfg({ ...cfg, spacing })} />
+          <NumberBox f={num('Sensitivity', 75, 0, 100, 1)} value={cfg.sensitivity} on={(sensitivity) => setCfg({ ...cfg, sensitivity })} />
+          <NumberBox f={num('Spacing (ms)', 110, 50, 2000, 10)} value={cfg.spacing} on={(spacing) => setCfg({ ...cfg, spacing })} />
           <NumberBox f={num('Offset (ms)', 0, -2000, 2000, 5)} value={cfg.offset} on={(offset) => setCfg({ ...cfg, offset })} />
           <NumberBox f={num('Label color', 9, 0, 16, 1)} value={cfg.label} on={(label) => setCfg({ ...cfg, label })} />
           <Text label="Marker prefix" value={cfg.prefix} max={40} on={(prefix) => setCfg({ ...cfg, prefix })} />
@@ -330,7 +337,7 @@ export async function applyCatalogItem(
     return
   }
   if (item.source === 'command' && item.commandName) {
-    if (native?.busy) return finish('Working…')
+    if (native?.writing) return finish('Working…')
     const cmd = named(item.commandName)
     if (!native) {
       finish(item.name + ' · preview only')
@@ -414,6 +421,13 @@ export function BrowseView({ onMessage, status }: { onMessage: (msg: string) => 
   const treeRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const dragStart = useRef([0, prefs.sidebarWidth])
+
+  // A parked pointer should not keep the GPU animating.
+  useEffect(() => {
+    if (!hoveredId) return
+    const timeout = setTimeout(() => setHoveredId(''), prefs.performance === 'Eco' ? 4000 : 10000)
+    return () => clearTimeout(timeout)
+  }, [hoveredId])
 
   // Clear hover immediately on tab/visibility change or folder switch
   useEffect(() => {

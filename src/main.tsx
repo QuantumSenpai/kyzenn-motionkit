@@ -177,17 +177,28 @@ function GraphView({ status }: { status: string }) {
   const reason =
     (rehearsal ? 'Plan only · use Both to apply' : '') ||
     (native
-      ? native.busy
+      ? native.writing
         ? 'Wait for After Effects'
         : !native.context.token
           ? native.message || native.state
           : ''
       : availability(named('Curve editor'), host())) ||
-    plan([current('Curve editor')], host()).validation.errors[0]
+    (!native && plan([current('Curve editor')], host()).validation.errors[0])
 
   return (
     <div class="mk-graph-shell">
       <div class="mk-scroll-pane">
+        <div class="wrap">
+        <label class="mk-pin"><input type="checkbox" checked={prefs.pinGraph} onChange={() => {
+          prefs.pinGraph = !prefs.pinGraph
+          update()
+        }} /> Pin in Browse &amp; Edit</label>
+        <label class="mk-pin"><input type="checkbox" checked={prefs.graphOnly} onChange={() => {
+          prefs.graphOnly = !prefs.graphOnly
+          if (prefs.graphOnly) s.toolsOpen = false
+          update()
+        }} /> Graph only on startup</label>
+        </div>
         <CurveEditor />
       </div>
       <footer class="mk-bottom-bar">
@@ -257,7 +268,7 @@ function App() {
     ? ''
     : (s.tab === 'Motion' && !ownerCandidate && (specialTrim || (activeCmdName === 'Curve editor' && s.side !== 'Both')) ? 'Plan only' : '') ||
       (native
-        ? native.busy
+        ? native.writing
           ? 'Wait for After Effects'
           : !native.context.token
             ? native.message || native.state
@@ -278,7 +289,7 @@ function App() {
     <div
       style={theme()}
       class={
-        'mk-app' +
+        'mk-app' + (prefs.pinGraph && (s.tab === 'Browse' || s.tab === 'Edit') ? ' has-pin' : '') + (prefs.graphOnly && s.tab === 'Graph' ? ' mk-graph-only' : '') +
         (native ? ' is-native' : '') +
         (prefs.compact ? ' compact' : '') +
         (prefs.reduce || prefs.performance === 'Eco' ? ' reduce' : '')
@@ -305,9 +316,11 @@ function App() {
             </button>
           )}
           <div class="mk-brand">
+            {!prefs.reduce && prefs.performance !== 'Eco' && !matchMedia('(prefers-reduced-motion: reduce)').matches ?
+              <img width="24" height="18" alt="" src="./spark.gif" /> :
             <svg width="15" height="12" viewBox="0 0 28 20" fill="currentColor" aria-hidden="true">
               <path d="M0 18L7 2H12L5 18ZM8 18L15 2H20L13 18ZM16 18L23 2H28L21 18Z" />
-            </svg>
+            </svg>}
             <h1 class="mk-title">MotionKit</h1>
           </div>
         </div>
@@ -450,6 +463,16 @@ function App() {
         </div>
       )}
 
+      {prefs.pinGraph && (s.tab === 'Browse' || s.tab === 'Edit') && (
+        <div class="mk-pinned-graph">
+          <CurveEditor compact />
+          <div class="stack">
+            <B on={() => go('Graph')}>Graph</B>
+            <B primary disabled={!!native?.writing || (!ownerCandidate && s.side !== 'Both')}
+              on={() => void execute([current('Curve editor')])}>{native ? 'Apply Curve' : 'Apply'}</B>
+          </div>
+        </div>
+      )}
       {/* Main Content Workspace */}
       <main class="mk-main" ref={mainRef}>
         {s.tab === 'Browse' ? (
@@ -559,6 +582,9 @@ document.addEventListener('visibilitychange', schedule)
 render(<App />, document.getElementById('app')!)
 
 if (native) {
+  document.documentElement.addEventListener('mouseenter', () => {
+    if (!document.hidden) void syncContext(false)
+  })
   window.addEventListener('focus', () => {
     void syncContext(false)
   })

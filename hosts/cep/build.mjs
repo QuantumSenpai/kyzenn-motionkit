@@ -1,5 +1,5 @@
 import { aeVersion, candidate } from '../../src/ae-version.ts'
-import { studio, segmentCurve, cutTrack } from '../../src/studio.ts'
+import { studio, strokes, segmentCurve, cutTrack } from '../../src/studio.ts'
 import { commands, anchors } from '../../src/core.ts'
 import { curves, ease } from '../../src/math.ts'
 import { readFile } from 'node:fs/promises'
@@ -31,7 +31,7 @@ export async function dispatcher(owner = false) {
     .replace('VERSION_ID', candidate)
     .replace(
       'var tables = null;',
-      () => 'var tables = ' + JSON.stringify({ schema, anchors, curves, samples, studio:owner ? studio : undefined }, null, 1) + ';',
+      () => 'var tables = ' + JSON.stringify({ schema, anchors, curves, samples, strokes:owner ? strokes : undefined, studio:owner ? studio : undefined }, null, 1) + ';',
     )
     .replace('var ownerCandidate = false;', 'var ownerCandidate = ' + owner + ';')
     .replace('/* handlers */', () => (owner ? segmentCurve.toString()+'\n'+cutTrack.toString()+'\n' : '') + parts.join('\n'))

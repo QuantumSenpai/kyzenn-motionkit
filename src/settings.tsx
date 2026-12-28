@@ -24,8 +24,8 @@ export function theme(){
     Object.hasOwn(colors,prefs.theme)?colors[prefs.theme]:colors['Adobe Charcoal']
   const valid=Math.max(luminance(base),luminance(panel))<=.044
   return {'--base':valid?base:colors['Adobe Charcoal'][0],'--panel':valid?panel:colors['Adobe Charcoal'][1],
-    '--accent':luminance(accent)>=.21?accent:'#4285f4','--text':prefs.contrast?'#ffffff':'#e5e5e5',
-    '--sub':prefs.contrast?'#dcdcdc':'#a3a3a3'}
+    '--accent':luminance(accent)>=.21?accent:'#4285f4','--text':prefs.contrast?'#ffffff':'#f2f2f2',
+    '--sub':prefs.contrast?'#dcdcdc':'#bdbdbd'}
 }
 export function Settings() {
   const [reset, ask] = useState(false)

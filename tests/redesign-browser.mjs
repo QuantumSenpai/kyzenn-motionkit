@@ -112,6 +112,7 @@ try {
   await page.screenshot({ path: '/private/tmp/mk-redesign-oneframers-1000.png' })
 
   // Sample the 24 fps cut on either side of its single active frame.
+  await page.locator('[data-preset="White Impact"]').scrollIntoViewIfNeeded()
   const timing = await page.evaluate(async () => {
     const card = document.querySelector('[data-preset="White Impact"]')
     const flash = card.querySelector('.mk-flash-layer')
@@ -165,17 +166,18 @@ try {
   // 10. Test Quick Tools on medium width (600x500)
   await page.getByRole('tab', { name: 'Browse' }).click()
   await page.setViewportSize({ width: 600, height: 500 })
-  await page.locator('.mk-tools-toggle').click()
   await page.locator('.mk-tools-drawer').waitFor()
   await page.screenshot({ path: '/private/tmp/mk-redesign-quicktools-600.png' })
   await page.locator('.mk-tools-drawer button[aria-label="Auto Null"]').click()
   await page.waitForFunction(() => window.__commands.some(([c, d]) => c === 'structure' && d === 'selection|0'))
   // 10b. Verify automatic selection sync without clicking Refresh
-  await page.waitForTimeout(150)
   await page.evaluate(() => { window.__token = '1/2/1/0/2:3'; window.__layerCount = 2 })
   await page.locator('.mk-tools-drawer button[aria-label="Precompose Move All Attributes"]').click()
   await page.waitForFunction(() => window.__commands.some(([c, d, t]) => c === 'structure' && d === 'move|0' && t === '1/2/1/0/2:3'))
   await page.getByText(/Connected · 2L · 2K/).waitFor()
+  await page.locator('.mk-tools-drawer .mk-each').click()
+  await page.locator('.mk-tools-drawer button[aria-label="Auto Null"]').click()
+  await page.waitForFunction(() => window.__commands.some(([c,d]) => c==='structure' && d==='each|selection|0'))
   await page.waitForTimeout(150)
   const cmdsBeforeEmpty = await page.evaluate(() => window.__commands.length)
   await page.evaluate(() => { window.__token = '1/3/1/0/'; window.__layerCount = 0 })
@@ -207,6 +209,18 @@ try {
   await page.locator('input[aria-label="Grid Size"]').dispatchEvent('change')
   await page.reload()
   assert.equal(await page.locator('input[aria-label="Grid Size"]').inputValue(), '220')
+
+  await page.getByRole('tab',{name:'Graph'}).click()
+  await page.getByLabel('Pin in Browse & Edit').check()
+  await page.getByLabel('Graph only on startup').check()
+  await page.reload()
+  await page.locator('.mk-graph-only .graph').waitFor()
+  await page.getByLabel('Graph only on startup').uncheck()
+  await page.getByRole('tab',{name:'Browse'}).click()
+  await page.locator('.mk-pinned-graph .handle').first().waitFor()
+  await page.getByRole('tab',{name:'Graph'}).click()
+  await page.getByLabel('Pin in Browse & Edit').uncheck()
+  await page.getByRole('tab',{name:'Browse'}).click()
 
   // 14. Test startup error diagnostic & Refresh focus preservation
   const refreshBtn = page.locator('.mk-refresh-btn').first()

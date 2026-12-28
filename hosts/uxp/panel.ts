@@ -2,7 +2,7 @@ import { shortcuts } from './shortcuts.ts'
 import { reviewPanel } from './review.ts'
 import { audioJob, request, running, accepted, type Session, type FileEntry } from '../../src/companion.ts'
 import { capability } from '../../src/capabilities.ts'
-import { inspect, importVerified, createBin, importMedia, addMarker, assemble } from './premiere.ts'
+import { inspect, importVerified, createBin, importMedia, addMarker, beatMarkers, assemble } from './premiere.ts'
 import { commands, named, reels } from '../../src/core.ts'
 import { beats, suggest } from '../../src/planner.ts'
 declare const require: (id: string) => Record<string, any>
@@ -53,7 +53,18 @@ const reviews=reviewPanel(uxp.storage?.localFileSystem,async()=>{
   const marks=(await api.Markers.getMarkers(s.sequence)).getMarkers()
   if(marks.length>10000)throw Error('Too many markers to inspect')
   return marks.map((m:Record<string,any>)=>String(m.getStart().ticks))
+},async(ticks,frame)=>{
+  if(busy || mediaBusy || connection() || !signature)throw Error('Refresh the active sequence first')
+  busy=true
+  try {
+    const s=await inspect(api)
+    if(!s?.sequence || s.signature!==signature)throw Error('Sequence changed. Refresh and preview again')
+    const rate=(await s.sequence.getSettings()).getVideoFrameRate()
+    if(String(rate.ticksPerFrame)!==String(frame))throw Error('Match review fps to the sequence')
+    return (await beatMarkers(api,s,ticks,'music-'+Date.now())).size
+  } finally { busy=false }
 })
+el('applyBeats').addEventListener('click',()=>void reviews.act('Add markers'))
 const routes:Record<string,string>={'Refresh selection':'refresh','New bin':'bin','Import picked files':'import','Comment at playhead':'marker','Stills to new sequence':'assemble','Reveal sequence details':'refresh'}
 const sections=['Reels','Media','Review','Commands']
 function section(name:string){

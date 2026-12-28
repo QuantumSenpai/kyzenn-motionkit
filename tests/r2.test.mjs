@@ -228,3 +228,21 @@ test('automatic sync resolves newly selected layer without manual refresh and re
   await assert.rejects(host.service('structure','move|0',true),/changed/)
   assert.deepEqual([...box.groups],['begin','end'])
 })
+
+test('individual precomps retain each source and range in a single Undo',async()=>{
+  const {host,run,box}=trimEngine()
+  await host.run()
+  await host.service('structure','each|move|0')
+  assert.deepEqual(JSON.parse(run('JSON.stringify(comp.stack.map(w=>[w.source.numLayers,w.source.layer(1).source.id,w.inPoint*25,w.outPoint*25]))')),[[1,1,24,72],[1,2,60,96]])
+  assert.deepEqual([...box.groups],['begin','end'])
+})
+
+test('individual Move All accepts a source-less layer and footage with effects',async()=>{
+  const {host,run}=trimEngine()
+  run(`comp.layer(1).source=null
+    comp.layer(2).property=function(n){return {active:false,numProperties:n==='ADBE Effect Parade'?1:0}}`)
+  await host.run()
+  await host.service('structure','each|move|0')
+  assert.equal(run('comp.layer(1).source.layer(1).source'),null)
+  assert.equal(run('comp.layer(2).source.layer(1).source.id'),2)
+})

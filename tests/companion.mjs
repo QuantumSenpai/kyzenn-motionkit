@@ -1,3 +1,4 @@
+import { beatSamples } from '../src/rhythm.ts'
 import { audioJob } from '../src/companion.ts'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -356,6 +357,16 @@ try {
       assert.ok(hits.every(([sample], i) => Math.abs(sample / 16000 - (60 * i) / bpm) < 1 / 60))
       console.log('PASS', bpm, hits.length, 'onsets within one 60 fps frame')
     }
+    const soft = input + '/quiet-hats.wav'
+    ff(['-f','lavfi','-i',
+      "aevalsrc='if(lt(mod(t,0.25),0.01),if(lt(mod(t,0.5),0.1),0.7,0.012)*sin(6000*t),0)':s=16000:d=2",soft])
+    const stemId=(await api('list')).assets.find(a=>a.path===soft).id
+    await api('queue',audioJob('Music',stemId,['music']))
+    const softJob=(await waitFor(allDone)).at(-1)
+    verified(softJob)
+    const softHits=beatSamples(softJob,75,110,false,false)
+    assert.deepEqual(softHits,[0,4000,8000,12000,16000,20000,24000,28000])
+    console.log('PASS quiet hats between loud clicks')
     const audio = input + '/dialogue.wav'
     ff([
       '-f',

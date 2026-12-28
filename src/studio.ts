@@ -2,8 +2,21 @@ import { curves, ease } from './math.ts'
 import type { Curve } from './contracts.ts'
 
 export const placement = ['Playhead Start','Playhead End','Center on Playhead','Layer In','Layer Out']
+// Shared 160 × 90 artwork for the preview and editable AE paths.
+const arc = (r:number,start:number,end:number) => Array.from({length:33},(_,i)=>{
+  const a=(start+(end-start)*i/32)*Math.PI/180
+  return [80+r*Math.cos(a),45+r*Math.sin(a)].map(v=>+v.toFixed(2))
+})
+export const strokes:Record<string,number[][][]> = {
+  eclipse:[arc(30,-65,195),arc(24,110,385),arc(34,208,256)],
+  scope:[...Array.from({length:4},(_,i)=>arc(28,i*90+9,i*90+81)),[[74,45],[86,45]],[[80,39],[80,51]]],
+  ascent:[[[26,68],[62,32],[84,54],[130,12]],[[107,12],[130,12],[130,35]]],
+  returnArrow:[[[25,24],[112,24],[124,28],[130,37],[130,49],[124,58],[112,62],[36,62]],[[50,48],[36,62],[50,76]]],
+  streak:[[[14,48],[113,48],[132,29]],[[44,56],[100,56]],[[88,39],[111,39]]],
+  pulse:[[[12,46],[53,46],[65,35],[76,69],[86,16],[96,53],[105,46],[148,46]]],
+}
 type Tracks = Record<string, number[]>
-type Recipe = { group:string; frames:number; ease:string; tracks:Tracks; words?:boolean; times?:number[]; shake?:number[]; typography?:boolean; cut?:boolean }
+type Recipe = { group:string; frames:number; ease:string; tracks:Tracks; words?:boolean; times?:number[]; shake?:number[]; typography?:boolean; cut?:boolean; tint?:number[][] }
 export const studio:Record<string,Recipe> = {}
 function add(group:string,name:string,tracks:Tracks,frames=12,ease='Smooth',words=false) {
   studio[name]={group,frames,ease,tracks,words}
@@ -253,12 +266,20 @@ title('Caption','Smooth Word Reveal',18,gentle,{slide:[24,0],soft:[7,0]},true)
 title('Caption','Highlight Reveal',17,quick,{tracking:[-23,4,0],size:[83,113,100]},true)
 title('Caption','Beat-Synced Words',32,quick,{size:[38,119,100],rise:[25,-7,0]},true)
 for(const [name,values] of Object.entries({
+  'Ultraviolet Hit':{invert:91,contrast:35,glow:1.25},
+  'Ember Hit':{poster:5,sharp:24,contrast:26},
+  'Ice Negative Hit':{invert:100,blue:12,glow:.7},
+  'Signal Tear Hit':{wave:19,lines:17,red:16,contrast:30},
   'RGB Impact Hit':{red:56,blue:23,exposure:1.2},'Hard Glitch':{wave:68,green:34,contrast:56},
   'Radial Blur Impact':{radial:42,z:16},'Exposure Burst Hit':{exposure:2.2,sharp:31},
   'White Hit':{white:84,glow:2},'Dark Hit':{black:79,contrast:43},'Glow Hit':{glow:4,exposure:.6},
   'Displacement Hit':{warp:123,z:24},'Twitch Hit':{x:89,z:22,blur:48},
   'Distortion Hit':{lens:67,z:29},'Chromatic Hit':{red:35,blue:51,contrast:28}
 }))add('One Framers',name,Object.fromEntries(Object.entries(values).map(([k,v])=>[k,[v]])),1)
+studio['Ultraviolet Hit'].tint=[[.022,.006,.17,1],[.92,.13,1,1]]
+studio['Ember Hit'].tint=[[.08,.012,.025,1],[1,.55,.19,1]]
+studio['Ice Negative Hit'].tint=[[.008,.04,.16,1],[.54,1,.99,1]]
+studio['Signal Tear Hit'].tint=[[.04,.01,.08,1],[1,.19,.36,1]]
 
 // Shared with ES3. Match rates at interior keys of a monotone run.
 // Preserve authored ends, direction changes, linear cuts and custom handles.

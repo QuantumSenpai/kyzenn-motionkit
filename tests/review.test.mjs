@@ -170,3 +170,21 @@ test('later word evidence blocks undoing a keep which would cut that word',async
   session.undo()
   assert.equal(session.current.choice,'shorten')
 })
+
+import { reviewPanel } from '../hosts/uxp/review.ts'
+test('Premiere music review writes only on explicit action and snaps the stronger attack to frame',async()=>{
+  const controls={}
+  const values={reviewRate:'25',threshold:'300',spacing:'110',phase:'0',subdivision:'1'}
+  globalThis.document={getElementById:id=>controls[id]??={style:{},value:values[id]??'',addEventListener(){}}}
+  try {
+    const writes=[]
+    const panel=reviewPanel(undefined,async()=>[],async(ticks,frame)=>{writes.push([ticks,frame]);return ticks.length})
+    panel.open({id:'test',task:'Music',source:'stem',state:'Completed',options:{roles:'music'},
+      result:{mode:'onsets',samples:'32000',rate:'16000',hits:'[[0,350,0],[1280,6000,0],[8000,0,380]]'}})
+    await panel.act('Detect hits')
+    assert.equal(writes.length,0)
+    await panel.act('Add markers')
+    assert.deepEqual(writes,[[[String(2n*S/25n),String(13n*S/25n)],S/25n]])
+    assert.match(controls.reviewStatus.textContent,/2 markers added/)
+  } finally { delete globalThis.document }
+})

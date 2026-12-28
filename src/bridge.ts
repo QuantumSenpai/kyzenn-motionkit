@@ -93,6 +93,7 @@ export class AfterEffects implements HostAdapter {
           ? 'Invalid selection'
           : 'Connected'
   }
+  get writing() { return this.busy && !this.syncPromise }
   async sync(maxAgeMs = 0): Promise<boolean> {
     if (!this.cep) return false
     if (this.syncPromise) return this.syncPromise
@@ -123,7 +124,6 @@ export class AfterEffects implements HostAdapter {
       } finally {
         this.busy = false
         this.syncPromise = null
-        this.draw()
       }
     })()
     this.syncPromise = task

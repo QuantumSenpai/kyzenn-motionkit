@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'preact/hooks'
 import type { CatalogItem, PresetKind } from './browser-catalog.ts'
-import { channels, defaults, cutTrack, legacyOptions, sample, studio, type Options } from './studio.ts'
+import { strokes, channels, defaults, cutTrack, legacyOptions, sample, studio, type Options } from './studio.ts'
 import { clamp, curves, ease } from './math.ts'
 import type { Curve } from './contracts.ts'
 import { prefs, native } from './state.ts'
@@ -60,6 +60,8 @@ function ImagePreview({ item, playing, settings }: {
   const flashRef = useRef<HTMLDivElement>(null)
   const scanRef = useRef<HTMLDivElement>(null)
   const isHit = item.kind === 'one-framer'
+  const tint = studio[item.id]?.tint
+  const filterId = 'duotone-' + studioOrder.get(item.id)
   const low = prefs.performance === 'Eco'
 
   useLayoutEffect(() => {
@@ -155,13 +157,14 @@ function ImagePreview({ item, playing, settings }: {
       const parts: string[] = []
       if (v('invert')) parts.push(`invert(${v('invert') / 100})`)
       if (v('exposure')) parts.push(`brightness(${(1 + v('exposure') * 0.65).toFixed(2)})`)
-      if (v('glow')) parts.push(`brightness(${(1 + v('glow') * 0.36).toFixed(2)}) contrast(1.25)`)
-      if (v('contrast')) parts.push(`contrast(${(1 + v('contrast') / 45).toFixed(2)})`)
+      if (v('glow') && !tint) parts.push(`brightness(${(1 + v('glow') * 0.36).toFixed(2)}) contrast(1.25)`)
+      if (v('contrast')) parts.push(`contrast(${(1 + v('contrast') / (tint ? 110 : 45)).toFixed(2)})`)
       if (v('sharp')) parts.push(`contrast(1.45) saturate(1.2)`)
       if (v('poster')) parts.push('contrast(2.1) saturate(1.55)')
       if (v('red') || v('blue') || v('green')) parts.push(`hue-rotate(${(v('red') * 2.4 - v('blue') * 1.8).toFixed(0)}deg) saturate(2.1)`)
       if (playing && !low && (v('blur') || v('radial'))) parts.push(`blur(${Math.min(8, (v('blur') + v('radial') * 2) / 14).toFixed(1)}px)`)
       if (v('mosaic')) parts.push('contrast(1.6) saturate(1.35)')
+      if (tint) parts.push('grayscale(1) url(#' + filterId + ')')
       shot!.style.filter = parts.length ? parts.join(' ') : 'none'
       shot!.style.opacity = '1'
       if (flash) {
@@ -242,6 +245,15 @@ function ImagePreview({ item, playing, settings }: {
   }, [item.id, playing, settings])
   return (
     <div ref={stageRef} class="mk-stage mk-stage-img">
+      {tint && <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <filter id={filterId} color-interpolation-filters="sRGB">
+          <feComponentTransfer>
+            <feFuncR type="table" tableValues={tint.map(v=>v[0]).join(' ')} />
+            <feFuncG type="table" tableValues={tint.map(v=>v[1]).join(' ')} />
+            <feFuncB type="table" tableValues={tint.map(v=>v[2]).join(' ')} />
+          </feComponentTransfer>
+        </filter>
+      </svg>}
       {playing && settings.tracks.fade && <img src={sampleStills[1]} alt="" style="position:absolute;inset:0"/>}
       <img ref={imgRef} src={sampleStills[0]} alt="" loading="lazy" decoding="async" style="position:relative" />
       <div ref={flashRef} class="mk-flash-layer" />
@@ -440,18 +452,17 @@ function ShapePreview({ item, playing, frames }: { item: CatalogItem; playing: b
     const lengths = drawEls.map((el) => (el.getTotalLength ? el.getTotalLength() : 200))
 
     function paint(p: number) {
-      const e = ease(p, 'Smooth')
+      const e = ease(p, 'Custom', [.26,0,.28,1])
       drawEls.forEach((el, idx) => {
         const len = lengths[idx]
-        const local = clamp((e - idx * 0.1) / 0.85)
+        const local = e
         el.style.strokeDasharray = String(len)
         el.style.strokeDashoffset = String(len * (1 - local))
       })
-      svg!.style.transform = `scale(${(0.88 + 0.12 * e).toFixed(3)})`
-      svg!.style.opacity = String(clamp(0.2 + 0.8 * e, 0, 1))
+
     }
 
-    if (!playing || prefs.reduce || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
+    if (!playing || !prefs.previews || prefs.reduce || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
       paint(1)
       return
     }
@@ -496,6 +507,10 @@ function ShapePreview({ item, playing, frames }: { item: CatalogItem; playing: b
   return (
     <div ref={stageRef} class="mk-stage mk-stage-shape">
       <svg ref={svgRef} viewBox="0 0 160 90" width="100%" height="100%" fill="none" aria-hidden="true">
+        {strokes[kind]?.map(points => (
+          <polyline class="mk-draw" points={points.map(p => p.join(',')).join(' ')}
+            stroke="#f7fbff" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+        ))}
         {kind === 'circle' && (
           <>
             <circle class="mk-draw" cx="80" cy="45" r="24" stroke="#e5e5e5" stroke-width="2.5" />
@@ -634,7 +649,7 @@ function AudioPreview({ item, playing, settings }: { item: CatalogItem; playing:
     const stage = stageRef.current
     const head = playheadRef.current
     if (!stage || !head) return
-    if (!playing || prefs.reduce || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
+    if (!playing || !prefs.previews || prefs.reduce || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
       head.style.opacity = '0'
       head.style.transform = 'translateX(0px)'
       return
@@ -747,7 +762,7 @@ function GraphPreview({ item, playing }: { item: CatalogItem; playing: boolean }
     const stage = stageRef.current
     const dot = dotRef.current
     if (!stage || !dot) return
-    if (!playing || prefs.reduce || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
+    if (!playing || !prefs.previews || prefs.reduce || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) {
       dot.setAttribute('cx', '16')
       dot.setAttribute('cy', '74')
       return

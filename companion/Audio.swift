@@ -53,9 +53,14 @@ extension Engine {
         // 10 ms windows, −42 dBFS close and −39 dBFS open. Never sum microphones.
         if music {
           let a = max(0, bass - priorBass), b = max(0, treble - priorTreble)
-          if max(a, b) > 512 && frames - 160 - (hits.last?.first ?? -800) >= 800 {
-            try require(hits.count < 32768, "Too many onsets. Choose a shorter stem")
-            hits.append([frames - 160, a, b])
+          if max(a, b) > 192 {
+            if let last = hits.last, frames - 160 - last[0] < 800 {
+              // Keep the strongest attack, even when a quiet pickup arrived first.
+              if max(a, b) > max(last[1], last[2]) { hits[hits.count - 1] = [frames - 160, a, b] }
+            } else {
+              try require(hits.count < 32768, "Too many onsets. Choose a shorter stem")
+              hits.append([frames - 160, a, b])
+            }
           }
           priorBass = bass
           priorTreble = treble

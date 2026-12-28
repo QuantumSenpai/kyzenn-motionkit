@@ -245,6 +245,10 @@ function studioTask(c,raw) {
       if(k==='shift')v=map(v,function(a){return [a,0];});
       effect((recipe.group==='Plugins'?'':'ADBE ')+entry[0],entry[1],v);
     }
+    if(recipe.tint){
+      effect('ADBE Tint','Map Black To',[recipe.tint[0]]);
+      effect('ADBE Tint','Map White To',[recipe.tint[1]]);
+    }
     check(job.writes.length || job.effects.length,'No supported channels');
     return job;
   }

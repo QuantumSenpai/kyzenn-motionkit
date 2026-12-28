@@ -7,17 +7,17 @@
   --base: #1d1d1d;
   --sidebar: #191919;
   --panel: #191919;
-  --card: #232323;
+  --card: #282828;
   --stage: #101010;
   --section: #151515;
   --lift: #2c2c2c;
   --hover: #303030;
   --selected: #353535;
   --line: #101010;
-  --line-soft: #2a2a2a;
+  --line-soft: #404040;
   --text: #e5e5e5;
   --sub: #a3a3a3;
-  --muted: #787878;
+  --muted: #a0a0a0;
   --accent: #4285f4;
   --hot: #5c98f8;
   --info: #4285f4;
@@ -1328,6 +1328,21 @@ body,
   user-select: none;
 }
 
+.mk-brand img { width: 24px; height: 18px; object-fit: contain; }
+.mk-pinned-graph {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 8px;
+  background: var(--section);
+}
+.mk-pinned-graph .graph { width: min(65%, 226px); height: clamp(76px, 19vh, 146px); margin: 0; }
+@media (max-height: 360px) {
+  .mk-app.has-pin .mk-main { flex: none; height: 180px; }
+  .mk-app.has-pin { overflow-y: auto; }
+}
 .mk-brand svg {
   color: var(--accent);
 }
@@ -1439,7 +1454,7 @@ body,
 /* Row 2: Primary Tabs (Browse | Edit | Graph) + Quick Tools */
 .mk-tabbar {
   flex: none;
-  height: 34px;
+  height: 44px;
   display: flex;
   align-items: stretch;
   justify-content: space-between;
@@ -1515,14 +1530,14 @@ body,
 }
 
 .mk-qtool-btn {
-  min-height: 23px;
-  height: 23px;
-  padding: 0 6px;
-  background: transparent;
-  color: var(--sub);
-  border-radius: 3px;
-  font-size: 11px;
-  font-weight: 450;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 8px;
+  background: var(--card);
+  color: var(--text);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 550;
   gap: 4px;
   white-space: nowrap;
   transition: background-color 140ms ease-out, color 140ms ease-out, transform 120ms ease-out;
@@ -2396,7 +2411,19 @@ body,
   display: none;
 }
 
-@media (max-width: 780px) {
+.mk-qtool-btn svg { width: 17px; height: 17px; color: #90bcff; }
+.mk-qtools.is-compact { display: grid; grid-template-columns: repeat(4, 1fr); }
+.mk-qtools .mk-each[aria-pressed=true] { background: #214677; border: 1px solid #78afff; color: white; }
+.mk-pin { display: flex; align-items: center; gap: 6px; padding: 6px 10px; color: var(--sub); }
+.mk-graph-only .mk-tools-inline, .mk-graph-only .mk-tools-toggle, .mk-graph-only .mk-tools-drawer { display: none; }
+@media (max-width: 399px) {
+  .mk-qtools.is-compact button { flex-direction: column; height: 46px; gap: 2px; padding: 0; font-size: 11px; }
+  .mk-qtools.is-compact .mk-each { white-space: normal; }
+}
+@media (min-width: 921px) {
+  .mk-tools-drawer { display: none; }
+}
+@media (max-width: 920px) {
   .mk-tools-inline {
     display: none;
   }

@@ -3,7 +3,7 @@ import {sampleStills} from './mock.ts'
 import {collection} from './studio-panel.tsx'
 import {useState,useRef} from 'preact/hooks'
 import {num} from './core.ts'
-import {native,ownerCandidate,prefs,state as s,draw,update,go,recent} from './state.ts'
+import {native,ownerCandidate,prefs,state as s,draw,update,go,recent,syncContext} from './state.ts'
 import {recipes,treatmentPacket,assetKey,treatment,saveTreatment,repeatTreatment} from './treatments.ts'
 import {B,NumberBox,Section,Select,Tabs,Text} from './ui.tsx'
 const kinds={...recipes.Shakes,...recipes.Effects,...recipes.Transitions}
@@ -161,7 +161,7 @@ export function Effects(){
    plan=preview(name,settings,sample)
  }catch(e){error=e instanceof Error?e.message:'Invalid treatment'}
  const pinned=!!prefs.effectPins[key(name)]
- function select(n:Name){s.effect=n;recent(prefs.recentTreatments,n);recall='';hovered(null);note('');draw()}
+ function select(n:Name){void syncContext(false);s.effect=n;recent(prefs.recentTreatments,n);recall='';hovered(null);note('');draw()}
  function switchTo(c:Category){
    const main=holder.current?.querySelector('.fxColumns')
    if(main)positions.current.set(category,main.scrollTop)
@@ -175,11 +175,17 @@ export function Effects(){
  const vendorEffects=(ctx?.effects||[]).filter(e=>({BCC:/bcc|continuum/i,Sapphire:/sapphire|^s_/i,'Deep Glow':/deep.?glow/i}[chosen]||/^$/).test(e.matchName+' '+(e.displayName||'')))
  const target=ctx?.spans?.map(l=>l.name).join(', ')||(native?'Select layers in AE':'Local sample')
  const gate=!ownerCandidate?'Owner test build required':sample?target:ctx?.issue||(!plan?error:
-   ctx?.selection.layers!==ctx?.spans?.length?'Refresh selection':settings.scope!=='stack'?'Isolated scope unavailable':native?.busy?'AE busy':'')
+   ctx?.selection.layers!==ctx?.spans?.length?'Refresh selection':settings.scope!=='stack'?'Isolated scope unavailable':native?.writing?'AE busy':'')
  async function apply(){
    if(gate||!native||!plan)return
-   try{const saved=saveTreatment(plan);await native.service('treatment',treatmentPacket(plan))
-     prefs.lastTreatment=saved;note(native.message);update();await native.run()
+   try{
+     if(!await syncContext(true))throw Error(native.message||native.state)
+     if(native.context.issue||!native.context.spans?.length||native.context.spans.length!==native.context.selection.layers)
+       throw Error(native.context.issue||'Select editable layers in AE')
+     const fresh=preview(name,settings,false)
+     const saved=saveTreatment(fresh)
+     await native.service('treatment',treatmentPacket(fresh))
+     prefs.lastTreatment=saved;note(native.message);update()
    }catch(e){note(String(e))}
  }
  let view=plan

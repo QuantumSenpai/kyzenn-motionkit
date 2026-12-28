@@ -42,6 +42,7 @@ export function rhythm(job: Work, t: Timeline, s: Rhythm) {
   )
     throw Error('Invalid detector settings')
   const hits: number[] = []
+  let lastPower = 0
   let previous = -1
   for (const row of raw) {
     if (
@@ -55,11 +56,12 @@ export function rhythm(job: Work, t: Timeline, s: Rhythm) {
     )
       throw Error('Invalid onset')
     previous = row[0]
-    if (
-      Math.max(s.bass ? row[1] : 0, s.treble ? row[2] : 0) > s.threshold &&
-      row[0] - (hits.at(-1) ?? -Infinity) >= 16 * s.spacingMs
-    )
-      hits.push(row[0])
+    const power = Math.max(s.bass ? row[1] : 0, s.treble ? row[2] : 0)
+    if (power <= s.threshold) continue
+    if (row[0] - (hits.at(-1) ?? -Infinity) >= 16 * s.spacingMs) hits.push(row[0])
+    else if (power > lastPower) hits[hits.length - 1] = row[0]
+    else continue
+    lastPower = power
   }
   if (!hits.length) return empty
   const intervals = hits
@@ -106,8 +108,11 @@ export function beatSamples(job:Work,sensitivity:number,spacing:number,strong:bo
   for(let i=0;i<peaks.length;i++){
     const p=peaks[i]
     const near=peaks.slice(Math.max(0,i-10),i+11).filter(v=>v!==p&&Math.abs(v.at-p.at)<8000)
-    const floor=near.reduce((sum,v)=>sum+v.power,0)/(near.length+2)
-    if(p.power<Math.max(600,4600-sensitivity*40,floor*(1.65-sensitivity*.012))*(strong?1.6:1))continue
+    // A loud kick should not raise the noise floor for neighboring hats.
+    const powers=near.map(v=>v.power).sort((a,b)=>a-b)
+    const floor=powers.length>=4 ? powers[Math.floor(powers.length/4)] : 0
+    const threshold=210+4400*(1-sensitivity/100)**2.6
+    if(p.power<Math.max(threshold,floor*(1.47-sensitivity*.009))*(strong?1.6:1))continue
     const last=accepted.at(-1)
     if(last && p.at-last.at<spacing*16){
       if(p.power>last.power)accepted[accepted.length-1]=p

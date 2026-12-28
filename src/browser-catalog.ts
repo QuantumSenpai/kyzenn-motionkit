@@ -162,6 +162,9 @@ const shapeDefs: Array<{ id: string; name: string; shapeKind?: string; commandNa
   { id: 'shape:Lower Third', name: 'Lower Third', commandName: 'Speaker Lower Third', shapeKind: 'callout', kw: 'callout lower third title' },
 ]
 
+for (const [shapeKind,name] of Object.entries({
+  eclipse:'Eclipse',scope:'Focus Reticle',ascent:'Ascent',returnArrow:'Return Arrow',streak:'Jet Trail',pulse:'Pulse Line'
+})) shapeDefs.push({id:'shape:'+name,name,shapeKind,kw:'stroke trim path '+shapeKind})
 for (const s of shapeDefs) {
   registerItem({
     id: s.id,
@@ -304,9 +307,9 @@ export const folderTree: FolderNode[] = [
     label: 'Motion Graphics',
     icon: 'shapes',
     children: [
-      { id: 'motion-graphics/circles', label: 'Circles', icon: 'folder', items: ['shape:Ring Pulse', 'shape:Orbit Ring', 'shape:Radial Burst'] },
-      { id: 'motion-graphics/arrows', label: 'Arrows', icon: 'folder', items: ['shape:Pointer Arrow', 'shape:Swipe Arrow', 'shape:Curved Arrow'] },
-      { id: 'motion-graphics/lines', label: 'Lines', icon: 'folder', items: ['shape:Trim Underline', 'shape:Speed Slash', 'shape:Corner Bracket'] },
+      { id: 'motion-graphics/circles', label: 'Circles', icon: 'folder', items: ['shape:Ring Pulse', 'shape:Orbit Ring', 'shape:Radial Burst','shape:Eclipse','shape:Focus Reticle'] },
+      { id: 'motion-graphics/arrows', label: 'Arrows', icon: 'folder', items: ['shape:Pointer Arrow', 'shape:Swipe Arrow', 'shape:Curved Arrow','shape:Ascent','shape:Return Arrow'] },
+      { id: 'motion-graphics/lines', label: 'Lines', icon: 'folder', items: ['shape:Trim Underline', 'shape:Speed Slash', 'shape:Corner Bracket','shape:Jet Trail','shape:Pulse Line'] },
       { id: 'motion-graphics/shapes', label: 'Shapes', icon: 'folder', items: ['shape:Rectangle', 'shape:Pop Frame', 'shape:Diamond Accent'] },
       { id: 'motion-graphics/highlights', label: 'Highlights', icon: 'folder', items: ['shape:Marker Sweep', 'shape:Focus Box'] },
       { id: 'motion-graphics/callouts', label: 'Callouts', icon: 'folder', items: ['shape:Callout Box', 'shape:Comment Bubble', 'shape:Lower Third'] },

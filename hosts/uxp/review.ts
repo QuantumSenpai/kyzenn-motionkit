@@ -10,10 +10,10 @@ const el = (id:string) => document.getElementById(id)!
 const field = (id:string) => el(id) as HTMLInputElement
 const seconds = (tick:bigint) => (Number(tick)/Number(second)).toFixed(3)
 type Files = {getFileForSaving:(name:string,opts:object)=>Promise<{write:(s:string)=>Promise<void>}|null>}
-export function reviewPanel(files:Files|undefined, occupied:()=>Promise<string[]|null>) {
+export function reviewPanel(files:Files|undefined, occupied:()=>Promise<string[]|null>, addMarkers:(ticks:string[],frame:bigint)=>Promise<number>) {
   let session:ReturnType<typeof reviewSession>|undefined, source:Work|undefined
   let words:Word[]=[], edits:NonNullable<Correction>=[], word=0, locked=false
-  let detector:Parameters<typeof rhythm>[2]={bass:true,treble:true,threshold:300,spacingMs:150,mode:'hits',phaseMs:0,subdivision:1,every:1}
+  let detector:Parameters<typeof rhythm>[2]={bass:true,treble:true,threshold:300,spacingMs:110,mode:'hits',phaseMs:0,subdivision:1,every:1}
   let protectedWords:Span[]=[]
   const pending=new Map<string,string>()
   const status=el('reviewStatus')
@@ -166,6 +166,13 @@ export function reviewPanel(files:Files|undefined, occupied:()=>Promise<string[]
         if(label==='Nudge phase')next.phaseMs+=Math.round(Number(t.media.frame)*1000/Number(second))
         if(label.startsWith('Mark every'))next.every=label.includes('second')?2:4
         const hits=rhythm(source,t,next)
+        if(label==='Add markers'){
+          if(!hits.ticks.length)throw Error('No beats found. Check the detector settings')
+          if(hits.ticks.length>128)throw Error('Over 128 beats. Increase spacing or mark every second or fourth beat')
+          const count=await addMarkers(hits.ticks.map(String),t.media.frame)
+          status.textContent=count+' markers added · '+(hits.ticks.length-count)+' occupied positions skipped'
+          return
+        }
         const ticks=hits.ticks.slice(0,128).map(String)
         const existing=await occupied()
         const plan=markerPlan(ticks,existing||[],'review')

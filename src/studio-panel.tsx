@@ -22,7 +22,7 @@ export function collection(group:string){
 }
 function gate(requireComp=true){
   return !native||!ownerCandidate?'Preview only · Apply requires the AE owner build':
-    native.busy?'Working…':
+    native.writing?'Working…':
     native.state==='Unsupported version'||native.state==='Host unavailable'?native.message||native.state:
     requireComp&&(!native.context.token||!native.context.comp)?'Open a composition in After Effects':''
 }
@@ -124,7 +124,7 @@ function Preview({name,playing,settings}:{name:string;playing:boolean;settings:O
   </div>
 }
 function Beats(){
-  const [s,set]=useState({scope:'Layer',area:'Entire layer',sensitivity:60,spacing:200,mode:'All detected beats',bass:false,offset:0,label:9,prefix:'Beat'})
+  const [s,set]=useState({scope:'Layer',area:'Entire layer',sensitivity:75,spacing:110,mode:'All detected beats',bass:false,offset:0,label:9,prefix:'Beat'})
   const [message,note]=useState(''),[progress,report]=useState(-1),cancel=useRef(false)
   useEffect(()=>()=>{cancel.current=true},[])
   const busy=progress>=0

@@ -1,19 +1,30 @@
 var compositions=[];
-function structureTask(c,raw){
-  var f=raw.split('|'),op=f[0],frames=Number(f[1]),layers=c.selectedLayers.slice(0),n=layers.length,i,
+function structureTask(c,raw,target,checked){
+  var f=raw.split('|'),op=f[0],frames=Number(f[1]),layers=target?[target]:c.selectedLayers.slice(0),n=layers.length,i,
     start=c.duration,end=0,top,roots=[],ids={},common,x=0,y=0;
+  if(op==='each'){
+    check(!target && n && n<=64 && /^each\|(selection|adjust|move|camera)\|0$/.test(raw),'Select 1–64 layers for individual tools');
+    layers.sort(function(a,b){return b.index-a.index;});
+    var tasks=[],scanned={};
+    for(i=0;i<n;i++)tasks.push(structureTask(c,raw.slice(5),layers[i],scanned));
+    return function(){
+      for(var j=0;j<n;j++)tasks[j]();
+      return 'Created '+n+' · one per layer';
+    };
+  }
   check((f.length===2 || (op==='shape' && f.length===3)) && /^(selection|center|adjust|cursor|move|leave|restore|camera|remove|shape)$/.test(op) &&
     f[1] && frames>=0 && frames<=3600 && frames%1===0 && n<=64,'Invalid layer request');
   if(op==='camera'){
-    check(c.time>=0 && c.time<c.duration,'Move the playhead into the composition');
+    start=target?Math.max(0,target.inPoint):c.time;end=target?Math.min(c.duration,target.outPoint):c.duration;
+    check(start>=0 && start<end && end<=c.duration+.00001,'Check camera range');
     return function(){
       var cam=c.layers.addCamera('MK · Camera',[c.width/2,c.height/2]);
-      cam.inPoint=c.time;cam.outPoint=c.duration;
+      cam.inPoint=start;cam.outPoint=end;
       if(n){
         layers.sort(function(a,b){return a.index-b.index;});
         cam.moveBefore(layers[0]);
       }
-      check(Math.abs(cam.inPoint-c.time)<.00001,'Camera timing mismatch');
+      check(Math.abs(cam.inPoint-start)+Math.abs(cam.outPoint-end)<.00001,'Camera timing mismatch');
       return 'MK · Camera created';
     };
   }
@@ -34,7 +45,7 @@ function structureTask(c,raw){
   }
   if(op==='shape'){
     var kind=f[2];
-    check(/^(circle|ring|burst|arrow|swipe|curved|line|slash|bracket|rect|frame|diamond|highlight|callout)$/.test(kind),'Unknown shape preset');
+    check(/^(circle|ring|burst|arrow|swipe|curved|line|slash|bracket|rect|frame|diamond|highlight|callout)$/.test(kind) || tables.strokes.hasOwnProperty(kind),'Unknown shape preset');
     var dur=Math.max(1,frames||16)*c.frameDuration,t0=c.time;
     check(t0>=0 && t0+dur<=c.duration+.000001,'Insufficient time at playhead');
     return function(){
@@ -61,7 +72,14 @@ function structureTask(c,raw){
         vecs.addProperty('ADBE Vector Shape - Group').property('ADBE Vector Shape').setValue(path);
       }
       var m,dx,dy;
-      if(kind==='circle'){ellipse(192,192);ellipse(256,256);}
+      if(tables.strokes.hasOwnProperty(kind)){
+        var paths=tables.strokes[kind];
+        for(m=0;m<paths.length;m++){
+          var points=[];
+          for(var k=0;k<paths[m].length;k++)points.push([(paths[m][k][0]-80)*4,(paths[m][k][1]-45)*4]);
+          line(points);
+        }
+      }else if(kind==='circle'){ellipse(192,192);ellipse(256,256);}
       else if(kind==='ring'){
         ellipse(304,120);ellipse(112,112);
         grp.property('ADBE Vector Transform Group').property('ADBE Vector Rotation').setValue(-14);
@@ -90,10 +108,15 @@ function structureTask(c,raw){
       stroke=vecs.addProperty('ADBE Vector Graphic - Stroke');
       stroke.property('ADBE Vector Stroke Color').setValue([1,1,1,1]);
       stroke.property('ADBE Vector Stroke Width').setValue(6);
+      stroke.property('ADBE Vector Stroke Line Cap').setValue(2);
+      stroke.property('ADBE Vector Stroke Line Join').setValue(2);
       trim=vecs.addProperty('ADBE Vector Filter - Trim');
       endP=trim.property('ADBE Vector Trim End');
       endP.setValueAtTime(t0,0);
       endP.setValueAtTime(t0+dur,100);
+      var enter=new KeyframeEase(0,26),settle=new KeyframeEase(0,72);
+      endP.setTemporalEaseAtKey(1,[enter],[enter]);
+      endP.setTemporalEaseAtKey(2,[settle],[settle]);
       check(endP.numKeys===2 && Math.abs(endP.keyTime(2)-t0-dur)<.00001 && endP.keyValue(2)===100,'Shape keyframes missing');
       if(n){layers.sort(function(a,b){return a.index-b.index;});sh.moveBefore(layers[0]);}
       return 'MK · '+kind+' created at playhead';
@@ -154,11 +177,11 @@ function structureTask(c,raw){
       else check(!p.expressionEnabled && !(p.propertyValueType===PropertyValueType.LAYER_INDEX && (p.numKeys || p.value)),'Review expressions or layer references manually');
     }
   }
-  function plain(l){
+  function plain(l,allowEffects){
     check(l instanceof AVLayer && !l.threeDLayer && !l.adjustmentLayer && !l.hasTrackMatte && !l.isTrackMatte &&
       !l.timeRemapEnabled && !l.collapseTransformation && !l.solo && !l.guideLayer && !l.preserveTransparency &&
       l.stretch===100 && l.blendingMode===BlendingMode.NORMAL && !l.parent && !l.motionBlur &&
-      !l.property('ADBE Effect Parade').numProperties && !l.property('ADBE Layer Styles').active,'Use independent 2D layers without effects, parenting, mattes or retiming');
+      (allowEffects || !l.property('ADBE Effect Parade').numProperties) && !l.property('ADBE Layer Styles').active,'Use independent 2D layers without parenting, mattes or retiming');
     inspectGroup(l);
     inspectGroup(l.property('ADBE Transform Group'));
   }
@@ -184,7 +207,10 @@ function structureTask(c,raw){
   for(i=1;i<=c.numLayers;i++){
     var other=c.layer(i);
     check(!other.parent || (!ids[other.id] && !ids[other.parent.id]),'Parenting crosses the selection');
-    if(!ids[other.id])inspectGroup(other);
+    if(!ids[other.id] && (!checked || !checked[other.id])){
+      inspectGroup(other);
+      if(checked)checked[other.id]=true;
+    }
   }
   if(op==='restore'){
     var child=top.source,receipt;
@@ -208,6 +234,13 @@ function structureTask(c,raw){
   }
   check(op!=='leave' || n===1,'Leave Attributes requires one footage layer');
   check(op!=='move' || end>start,'Check layer span');
+  // Rich layers can be moved individually but cannot use the plain-footage restore receipt.
+  if(target && op==='move' && (!(top.source instanceof FootageItem) || top.property('ADBE Effect Parade').numProperties)){
+    plain(top,true);
+    check(!top.source || !top.source.footageMissing,'Missing layer source');
+    var safeName=validName(top.name)?top.name.slice(0,90):'Layer';
+    return motion({c:{name:'Precompose'},p:{name:'MK · '+safeName+' · '+top.id}},c,layers);
+  }
   var times=[];
   for(i=0;i<n;i++){
     l=layers[i];plain(l);
