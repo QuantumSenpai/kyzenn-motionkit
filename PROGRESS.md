@@ -218,3 +218,7 @@ Installed all 19 files from dist/MotionKit-AE-Owner-0.3.0-amv.6.zip (SHA-256 b0a
 Reopened MotionKit in AE 2026 and dragged both handles in Graph and pinned Browse. Both curves visibly responded. Restored the original curve, pin setting and Browse view without applying keys. Before and after checks confirmed no project file and only the empty Solids folder. No Adobe security changes.
 
 The 15-minute Chrome stability run completed 1,558 cycles and 117 demo cancellations. Final counts were 582 DOM nodes, 179 listeners, zero idle layouts and zero timers.
+
+### AMV.6 · README and extension icon
+
+Added the full-workflow plug-in checklist, macOS installation and rollback steps, and a shared three-stripe mark for GitHub, the browser and CEP. Build, packaging and README link checks passed. New builds include three additional icon files. The previously verified 19-file ZIP and installed copy remain unchanged. CEP icon display in AE has not been verified.

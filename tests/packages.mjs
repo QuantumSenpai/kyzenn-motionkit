@@ -25,6 +25,7 @@ for (const asset of [
   'index.html',
   'panel.js',
   'panel.css',
+  'motionkit.svg','icon.png','icon@2X.png',
   'dusk.svg','metro.svg','night.webp','ember.webp','amv6.webp',
   ...Array.from({ length: 8 }, (_, i) => 'photos/' + i + '.jpg'),
 ])

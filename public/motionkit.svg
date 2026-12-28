@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>MotionKit</title>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="#101722" stroke="#36465e" stroke-width="2"/>
+  <path fill="#5297ff" d="M9 47 21 17h9L18 47Z"/>
+  <path fill="#80c2ff" d="M22 47 34 17h9L31 47Z"/>
+  <path fill="#dbf3ff" d="M35 47 47 17h9L44 47Z"/>
+</svg>
